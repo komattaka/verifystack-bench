@@ -1,0 +1,27 @@
+{
+  "$id": "order_event",
+  "type": "object",
+  "required": ["schema_version", "event_id", "order_id", "customer_id", "total", "items"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {"enum": [1]},
+    "event_id": {"type": "string", "minLength": 1},
+    "order_id": {"type": "string", "minLength": 1},
+    "customer_id": {"type": "string", "minLength": 1},
+    "total": {"type": "number", "minimum": 0},
+    "items": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["sku", "qty", "unit_price"],
+        "additionalProperties": false,
+        "properties": {
+          "sku": {"type": "string", "minLength": 1},
+          "qty": {"type": "integer", "minimum": 1},
+          "unit_price": {"type": "number", "minimum": 0}
+        }
+      }
+    }
+  }
+}

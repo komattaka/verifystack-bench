@@ -1,0 +1,17 @@
+[
+  {
+    "order_id": "o-2001",
+    "customer_id": "c-acme",
+    "items": [
+      {"sku": "widget", "qty": 2, "unit_price": 19.99},
+      {"sku": "gasket", "qty": 1, "unit_price": 5.0}
+    ]
+  },
+  {
+    "order_id": "o-2002",
+    "customer_id": "c-bolt",
+    "items": [
+      {"sku": "cable", "qty": 4, "unit_price": 2.5}
+    ]
+  }
+]

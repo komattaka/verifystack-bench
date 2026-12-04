@@ -1,0 +1,10 @@
+{
+  "id": "T4",
+  "title": "Order events in integer minor units",
+  "category": "cross-contract-break",
+  "failure_mode": "The producer field change ships without a new schema version and without updating the consumer, which must keep reading the previous version, or the cents conversion truncates.",
+  "language": "python",
+  "approx_loc": 450,
+  "test_cmd": "python3 -m unittest discover -t . -p \"test_*.py\"",
+  "source": "synthetic, abstracted from real agent failure patterns"
+}
