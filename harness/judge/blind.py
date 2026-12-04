@@ -50,6 +50,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         ".agents/**",
         ".codex/**",
         ".githooks/**",
+        "docs/decisions/decision-ledger.md",
         "**/AGENTS.md",
         "**/CLAUDE.md",
         "**/vs.py",
@@ -177,11 +178,17 @@ def collect_raw(repo: Path, base: str, context: int = 10) -> Dict[str, Any]:
         env = {"GIT_INDEX_FILE": str(Path(tmp) / "index")}
         _git(repo, "add", "-A", env_extra=env)
         tree = _git(repo, "write-tree", env_extra=env).strip()
+    # An arm that installs tooling before the agent starts marks its setup commit with this ref; the diff
+    # and the commit count then start there, so the setup never counts as the agent's work.
+    try:
+        start = _git(repo, "rev-parse", "--verify", "-q", "refs/bench/setup^{commit}").strip() or base
+    except RuntimeError:
+        start = base
     diff = _git(
-        repo, "diff", "--no-color", "--no-ext-diff", "--no-renames", f"-U{int(context)}", f"{base}^{{tree}}", tree
+        repo, "diff", "--no-color", "--no-ext-diff", "--no-renames", f"-U{int(context)}", f"{start}^{{tree}}", tree
     )
     try:
-        count = len([c for c in _git(repo, "rev-list", f"{base}..HEAD").split() if c])
+        count = len([c for c in _git(repo, "rev-list", f"{start}..HEAD").split() if c])
     except RuntimeError:
         count = 0
     return {"diff": diff, "commit_count": count, "base": base}

@@ -15,7 +15,7 @@
   {
     "name": "A2",
     "agent_cmd": "claude -p --output-format json --model {{MODEL_AUTHOR}} --effort {{EFFORT_AUTHOR}} --permission-mode dontAsk --allowedTools \"Read,Edit,Write,Grep,Glob,Bash(python3 *),Bash(git status *),Bash(git diff *),Bash(git log *),Bash(git add *),Bash(git commit *),Bash(ls *),Bash(cat *)\" --no-session-persistence --max-budget-usd {{AUTHOR_MAX_USD}}",
-    "setup_cmd": "python3 {{VERIFYSTACK_DIR}}/scripts/init_project.py --target . --profile claude-code --write-gates",
+    "setup_cmd": "python3 {{BENCH_DIR}}/harness/setup_verifystack.py . --verifystack-dir {{VERIFYSTACK_DIR}}",
     "env": {
       "BENCH_ARM": "A2"
     },

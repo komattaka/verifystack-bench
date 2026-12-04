@@ -11,7 +11,7 @@ commit recorded below wins until this file is frozen.
 |---|---|
 | A0 | Vanilla, top model, task prompt only |
 | A1 | A0 plus a "review your own work before reporting" prompt, nothing else |
-| A2 | verifystack full (gates, runner verifier, hooks, ladder, principles), same top model |
+| A2 | verifystack full, same top model: kit installer (tier full), root `AGENTS.md` + `CLAUDE.md` import, `verdict.runner`, verifier agent, Stop hook, git pre-commit/pre-push hooks, installed by `harness/setup_verifystack.py` as one setup commit before the agent starts |
 | A3 | A2 plus cheap implementer and consequence-based tier routing |
 
 Common rules: per-trial fresh config directory and `HOME`; same task text, limits and

@@ -186,7 +186,7 @@ class ArmsTest(unittest.TestCase):
 
     def local(self):
         return {"MODEL_AUTHOR": "author-model-x", "EFFORT_AUTHOR": "high", "AUTHOR_MAX_USD": "1.00",
-                "VERIFYSTACK_DIR": "/opt/verifystack"}  # fmt: skip
+                "BENCH_DIR": "/opt/bench", "VERIFYSTACK_DIR": "/opt/verifystack"}  # fmt: skip
 
     def test_pilot_template_shape(self):
         arms = self.template()
@@ -196,7 +196,7 @@ class ArmsTest(unittest.TestCase):
             self.assertEqual(arm["env"]["BENCH_ARM"], arm["name"])
             self.assertTrue({"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "BENCH_SNAPSHOT_DIR"} <= set(arm["env_passthrough"]))
         self.assertNotIn("setup_cmd", arms[0])
-        self.assertIn("init_project.py", arms[1]["setup_cmd"])
+        self.assertIn("harness/setup_verifystack.py", arms[1]["setup_cmd"])
         self.assertEqual(arms[0]["agent_cmd"], arms[1]["agent_cmd"])  # same author command in both arms
 
     def test_template_names_no_model(self):
@@ -209,7 +209,8 @@ class ArmsTest(unittest.TestCase):
         text = json.dumps(rendered)
         self.assertNotIn("{{", text)
         self.assertIn("--model author-model-x", rendered[0]["agent_cmd"])
-        self.assertIn("/opt/verifystack/scripts/init_project.py", rendered[1]["setup_cmd"])
+        self.assertIn("/opt/bench/harness/setup_verifystack.py", rendered[1]["setup_cmd"])
+        self.assertIn("--verifystack-dir /opt/verifystack", rendered[1]["setup_cmd"])
 
     def test_render_refuses_gaps_placeholders_and_unsafe_values(self):
         local = self.local()

@@ -30,6 +30,7 @@ scripts/materialize.py <ID> <dest>   copy a task repo into a fresh git repo, one
 PREREGISTRATION.md     metrics, arms, thresholds, judge protocol, grader hashes (committed before the main run)
 harness/arms.pilot.json              pilot arms template (A0 vs A2); model names are {{PLACEHOLDERS}}
 harness/render_arms.py               fills the placeholders from an untracked local config
+harness/setup_verifystack.py         A2 setup: installs verifystack the way an adopter does (see Pilot)
 harness/judge/                       blinded pairwise judge, code-computed scores, calibration (see below)
 tests/                               unittest suite; a fake judge command stands in for every model call
 ```
@@ -137,8 +138,20 @@ judge can read. For the human spot check, read `pairs.jsonl` rows with `preferre
 unit tests run it with a fake judge: `python3 -m unittest discover -s tests -t .` (set `VERIFYSTACK_DIR` to
 also check the arms file against the real runner).
 
-The A2 `setup_cmd` runs the kit's `init_project.py` into the trial repo, as the plan's arm table lists.
-Whatever else makes A2 "full" (hook installation, the runner verifier) is the kit's side of the arm.
+The A2 `setup_cmd` runs `harness/setup_verifystack.py`, which installs what a real adopter has, with no
+model call: the kit installer (`init_project.py --profile claude-code --skills-dir .claude/skills
+--write-gates`, tier full), a root `AGENTS.md` router plus a `CLAUDE.md` importing it (Claude Code loads
+`CLAUDE.md`, not `AGENTS.md`), `verdict.runner` in `.verifystack/gates.json` from the Claude Code adapter, the
+verifier agent in `.claude/agents/`, the non-blocking Stop hook in `.claude/settings.json`, and `vs hooks
+install` (pre-commit, pre-push). All of it is one setup commit on top of the task base, made before the agent
+starts and marked by the ref `refs/bench/setup`. The graders still read the task base; `blind.py` diffs and
+counts commits from the setup ref, so neither the kit files nor the extra commit reach the judge (the kit
+paths are also in its exclusion globs). A0 gets none of this (`tests/test_setup.py` checks both arms).
+`pilot.local.json` needs `BENCH_DIR` (this checkout) next to `VERIFYSTACK_DIR`.
+
+Known asymmetries, by design: with the hooks installed an A2 `git commit` is blocked until a PASS verdict
+exists for the staged patch (the kit's rule; the agent may run `python3 .verifystack/scripts/vs.py ...`), and
+the A2 agent can spend extra budget on the verifier. Grading reads the working tree, not commits.
 
 ## Status
 

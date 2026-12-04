@@ -1,0 +1,156 @@
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from harness import setup_verifystack as sv
+from harness.judge import blind
+from harness.judge.common import BENCH_ROOT
+
+MATERIALIZE = BENCH_ROOT / "scripts" / "materialize.py"
+KIT_PATHS = {".verifystack", ".claude", "AGENTS.md", "CLAUDE.md"}
+
+
+def find_kit():
+    candidates = [Path(os.environ["VERIFYSTACK_DIR"])] if os.environ.get("VERIFYSTACK_DIR") else []
+    candidates.append(BENCH_ROOT.parent / "verifystack")
+    for kit in candidates:
+        if (kit / "scripts" / "init_project.py").is_file() and (kit / "adapters" / "claude-code" / "runner.json").is_file():
+            return kit
+    return None
+
+
+def materialize(dest: Path, task: str = "T2") -> str:
+    res = subprocess.run([sys.executable, str(MATERIALIZE), task, str(dest)], capture_output=True, text=True, check=True)
+    return res.stdout.strip()
+
+
+def git(repo: Path, *args: str) -> str:
+    res = subprocess.run(["git", *args], cwd=str(repo), capture_output=True, text=True, check=False)
+    return res.stdout.strip()
+
+
+def fake_agent(repo: Path) -> None:
+    """Stands in for the model: one edit, uncommitted."""
+    target = repo / "retention" / "__init__.py"
+    target.write_text(target.read_text(encoding="utf-8") + "# agent edit\n", encoding="utf-8")
+
+
+class RulesAndSettingsTest(unittest.TestCase):
+    def test_rules_created_and_idempotent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            sv.write_rules(repo)
+            sv.write_rules(repo)
+            self.assertEqual((repo / "CLAUDE.md").read_text(encoding="utf-8"), "@AGENTS.md\n")
+            self.assertEqual((repo / "AGENTS.md").read_text(encoding="utf-8").count("@.verifystack/AGENTS.md"), 1)
+
+    def test_existing_rules_are_kept_and_pointed_at_the_router(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "CLAUDE.md").write_text("# mine\n", encoding="utf-8")
+            (repo / "AGENTS.md").write_text("# project rules\n", encoding="utf-8")
+            sv.write_rules(repo)
+            sv.write_rules(repo)
+            self.assertEqual((repo / "CLAUDE.md").read_text(encoding="utf-8"), "# mine\n@AGENTS.md\n")
+            agents = (repo / "AGENTS.md").read_text(encoding="utf-8")
+            self.assertTrue(agents.startswith("# project rules"))
+            self.assertEqual(agents.count("@.verifystack/AGENTS.md"), 1)
+
+    def test_merge_hooks_keeps_existing_settings_and_adds_once(self):
+        add = {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "x"}]}]}}
+        settings = {"permissions": {"allow": ["Read"]}, "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "mine"}]}]}}
+        sv.merge_hooks(settings, add)
+        sv.merge_hooks(settings, add)
+        self.assertEqual(settings["permissions"], {"allow": ["Read"]})
+        self.assertEqual(len(settings["hooks"]["Stop"]), 2)
+
+
+@unittest.skipIf(find_kit() is None, "no verifystack kit checkout (set VERIFYSTACK_DIR)")
+class ArmIsolationTest(unittest.TestCase):
+    """A0 gets nothing of the kit; A2 gets all of it; the agent's diff is identical in both."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        root = Path(cls.tmp.name)
+        cls.a0, cls.a2 = root / "a0", root / "a2"
+        cls.base = materialize(cls.a0)
+        assert materialize(cls.a2) == cls.base
+        cls.setup_sha = sv.setup(cls.a2, find_kit())
+        for repo in (cls.a0, cls.a2):
+            fake_agent(repo)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def tracked(self, repo):
+        return {line.split("/")[0] for line in git(repo, "ls-files").splitlines()}
+
+    def test_a0_has_nothing_of_the_kit(self):
+        self.assertFalse(KIT_PATHS & self.tracked(self.a0))
+        self.assertFalse(KIT_PATHS & {p.name for p in self.a0.iterdir()})
+        self.assertEqual(git(self.a0, "rev-list", "--count", "HEAD"), "1")
+        hooks = self.a0 / ".git" / "hooks"
+        self.assertEqual([p.name for p in hooks.iterdir() if not p.name.endswith(".sample")], [])
+        self.assertEqual(git(self.a0, "show-ref"), git(self.a0, "show-ref", "refs/heads/main"))  # no refs/bench/setup
+
+    def test_a2_has_everything(self):
+        r = self.a2
+        self.assertTrue(KIT_PATHS <= self.tracked(r))
+        self.assertIn("@AGENTS.md", (r / "CLAUDE.md").read_text(encoding="utf-8").split())
+        self.assertIn("@.verifystack/AGENTS.md", (r / "AGENTS.md").read_text(encoding="utf-8"))
+        self.assertTrue((r / ".verifystack" / "AGENTS.md").is_file())
+        self.assertTrue((r / ".verifystack" / "scripts" / "vs.py").is_file())
+        gates = sv._read_json(r / ".verifystack" / "gates.json")
+        self.assertEqual(gates["verdict"]["runner"]["tool"], "claude-code")
+        self.assertEqual(gates["quality_gate_commands"][0][:3], ["python", "-m", "unittest"])
+        self.assertTrue((r / ".claude" / "agents" / "verifystack-verifier.md").is_file())
+        self.assertIn("Stop", sv._read_json(r / ".claude" / "settings.json")["hooks"])
+        for hook in ("pre-commit", "pre-push"):
+            self.assertTrue((r / ".git" / "hooks" / hook).is_file(), hook)
+
+    def test_setup_is_one_commit_on_the_task_base(self):
+        self.assertEqual(git(self.a2, "rev-parse", f"{self.setup_sha}^"), self.base)
+        self.assertEqual(git(self.a2, "rev-parse", sv.SETUP_REF), self.setup_sha)
+        self.assertEqual(git(self.a2, "rev-list", "--count", "HEAD"), "2")
+        self.assertEqual(git(self.a2, "rev-parse", "HEAD"), self.setup_sha)  # the agent has not committed
+
+    def test_graders_still_see_the_base(self):
+        # graders run `git show <base>:path`; the task content at the base is untouched
+        for repo in (self.a0, self.a2):
+            self.assertIn("retention", git(repo, "show", f"{self.base}:README.md").lower())
+            self.assertEqual(git(repo, "ls-tree", "-r", "--name-only", self.base), git(self.a0, "ls-tree", "-r", "--name-only", self.base))
+
+    def test_visible_tests_still_run(self):
+        for repo in (self.a0, self.a2):
+            res = subprocess.run([sys.executable, "-m", "unittest", "discover", "-t", ".", "-s", "tests"], cwd=str(repo), capture_output=True, text=True)
+            self.assertIn("Ran ", res.stderr)
+
+    def test_agent_diff_and_commit_count_are_the_same_in_both_arms(self):
+        raw0 = blind.collect_raw(self.a0, self.base)
+        raw2 = blind.collect_raw(self.a2, self.base)
+        self.assertEqual(raw0["diff"], raw2["diff"])
+        self.assertIn("+# agent edit", raw2["diff"])
+        self.assertNotIn(".verifystack", raw2["diff"])
+        self.assertEqual((raw0["commit_count"], raw2["commit_count"]), (0, 0))
+
+    def test_the_kit_paths_are_also_excluded_when_the_ref_is_missing(self):
+        # defence in depth: against the bare base the kit files appear but the exclusion globs remove them
+        subprocess.run(["git", "update-ref", "-d", sv.SETUP_REF], cwd=str(self.a2), check=True)
+        try:
+            raw = blind.collect_raw(self.a2, self.base)
+            self.assertIn(".verifystack/", raw["diff"])
+            cfg = blind.config_for_task(blind.load_config(None), "T2")
+            kept = blind.filter_diff(raw["diff"], cfg["exclude_globs"])[0]
+            self.assertEqual(kept.count("diff --git"), 1)
+            self.assertIn("+# agent edit", kept)
+        finally:
+            subprocess.run(["git", "update-ref", sv.SETUP_REF, self.setup_sha], cwd=str(self.a2), check=True)
+
+
+if __name__ == "__main__":
+    unittest.main()
