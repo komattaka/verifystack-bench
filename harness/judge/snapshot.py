@@ -11,7 +11,9 @@ It runs with the grader's working directory and environment, so it sees `VERIFYS
 the pilot arms file sets: `BENCH_ARM` (arm name) and `BENCH_SNAPSHOT_DIR` (absolute output root).
 
 It writes `<BENCH_SNAPSHOT_DIR>/<task>/<arm>/<trial>/raw.json` (unblinded diff and commit count; it can
-name the arm, so keep it out of anything the judge or an author can read), then executes the rest of the
+name the arm, so keep it out of anything the judge or an author can read) and, next to it,
+`verifier_usage.json`: the cost of nested `vs review --runner` verifier runs (count, summed cost and tokens, null
+where not reported, `cost_complete`; see `harness/verifier_usage.py`). It then executes the rest of the
 command line and passes its exit code, stdout and stderr through unchanged. A snapshot failure never
 changes the grading result: it is reported on stderr and `blind.py` later skips that trial as
 `missing_snapshot`. This wrapper prints nothing on stdout.
@@ -32,6 +34,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from harness.judge.blind import collect_raw  # noqa: E402
+from harness import verifier_usage  # noqa: E402
 
 _SAFE = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-")
 
@@ -56,6 +59,8 @@ def write_snapshot(env: "os._Environ[str]") -> Path:
     dest = root / task / arm / trial
     dest.mkdir(parents=True, exist_ok=True)
     (dest / "raw.json").write_text(json.dumps(raw, indent=2, sort_keys=True, ensure_ascii=False) + "\n", encoding="utf-8")
+    usage = verifier_usage.collect(Path(env["VERIFYSTACK_TRIAL_WORKTREE"]))
+    (dest / "verifier_usage.json").write_text(json.dumps(usage, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return dest
 
 

@@ -127,7 +127,7 @@ python3 harness/judge/pairwise.py --results results/pilot/results.jsonl --artefa
 
 # 5. scores and the hidden-test report
 python3 harness/judge/score.py --results results/pilot/results.jsonl --judgements results/pilot/judgements.jsonl \
-    --out-pairs results/pilot/pairs.jsonl --out-summary results/pilot/summary.json --markdown
+    --snapshots "$BENCH_SNAPSHOT_DIR" --out-pairs results/pilot/pairs.jsonl --out-summary results/pilot/summary.json --markdown
 python3 "$VERIFYSTACK_DIR/scripts/replay_report.py" results/pilot/results.jsonl --compare A2 A0
 ```
 
@@ -149,9 +149,22 @@ counts commits from the setup ref, so neither the kit files nor the extra commit
 paths are also in its exclusion globs). A0 gets none of this (`tests/test_setup.py` checks both arms).
 `pilot.local.json` needs `BENCH_DIR` (this checkout) next to `VERIFYSTACK_DIR`.
 
+Nested verifier cost (A2). `vs review --runner` starts a nested `claude -p` whose spend is outside the author's
+`--max-budget-usd` and not in the trial's `usage`. `setup_verifystack.py` therefore (1) adds `--max-budget-usd
+<PER_REVIEW_CAP_USD>` (local config, default 0.5) to the runner argv in `gates.json`, and (2) puts
+`harness/runner_tee.py` in front of it, which passes stdout, stderr and the exit code through and appends each
+invocation's stdout to `<git dir>/bench-verifier.jsonl` outside the tree. `snapshot.py` parses that log (and
+`.verifystack/run/*/runner.stdout`) into `verifier_usage.json` next to `raw.json`: invocations, summed
+`total_cost_usd`, tokens and turns, null where not reported, plus `cost_complete`. `score.py --snapshots
+"$BENCH_SNAPSHOT_DIR"` adds a per-arm table with author, verifier and total cost; unknown cost makes the total a
+flagged lower bound (`>=`, `total_is_lower_bound`). Limitations: the kit keys a run directory by patch-id, so
+without the tee log repeated reviews of one patch-id overwrite each other (the run-directory-only count is a floor
+and marked incomplete); on a runner timeout the kit kills only the tee wrapper, so that run's log line is missing.
+Re-render the arms file after adding `PER_REVIEW_CAP_USD` to `pilot.local.json`.
+
 Known asymmetries, by design: with the hooks installed an A2 `git commit` is blocked until a PASS verdict
 exists for the staged patch (the kit's rule; the agent may run `python3 .verifystack/scripts/vs.py ...`), and
-the A2 agent can spend extra budget on the verifier. Grading reads the working tree, not commits.
+the A2 agent can spend extra budget on the verifier (capped per review and counted, see above). Grading reads the working tree, not commits.
 
 ## Status
 

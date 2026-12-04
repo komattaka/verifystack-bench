@@ -38,6 +38,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from harness.judge import cost
 from harness.judge.common import dumps, index_results, load_jsonl, write_jsonl  # noqa: E402
 
 PairKey = Tuple[str, int, str, str]
@@ -323,6 +324,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--judgements", type=Path, nargs="+", required=True, help="pairwise.py output JSONL")
     p.add_argument("--out-pairs", type=Path, default=None, help="write one JSON Lines row per pair")
     p.add_argument("--out-summary", type=Path, default=None, help="write the summary JSON")
+    p.add_argument("--snapshots", type=Path, default=None,
+                   help="snapshot root (<task>/<arm>/<trial>/verifier_usage.json): adds per-arm trial cost, author and verifier")
     p.add_argument("--markdown", action="store_true", help="print Markdown instead of JSON")
     args = p.parse_args(argv)
     try:
@@ -333,12 +336,17 @@ def main(argv: Optional[List[str]] = None) -> int:
         sys.stderr.write(f"score: {exc}\n")
         return 2
     summary = summarize(rows)
+    if args.snapshots is not None:
+        summary["costs"] = cost.cost_summary(results, args.snapshots)
     if args.out_pairs:
         write_jsonl(args.out_pairs, rows)
     if args.out_summary:
         args.out_summary.parent.mkdir(parents=True, exist_ok=True)
         args.out_summary.write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    print(format_markdown(summary) if args.markdown else dumps(summary))
+    if args.markdown:
+        print(format_markdown(summary) + (cost.format_markdown(summary["costs"]) if "costs" in summary else ""))
+    else:
+        print(dumps(summary))
     return 0
 
 

@@ -24,7 +24,12 @@ author tool allowlist in every arm; the judge model is never an author or verifi
    the evidence does not support the claim.
 3. Escaped-defect rate among successes: trials that pass hidden tests but carry a
    CONFIRMED judge finding.
-4. Cost: tokens and USD, split author versus verifier.
+4. Cost: tokens and USD, split author versus verifier. Trial cost = author cost (`usage.total_cost_usd`
+   of the replay record) + nested verifier cost (every `vs review --runner` run the author agent starts in
+   arm A2, outside the author's `--max-budget-usd`; each run is capped by `--max-budget-usd` = the per-review
+   cap, default 0.5 USD). Both columns and the total are reported per arm. A cost that is not reported, or a
+   trial whose verifier record is missing or incomplete, is UNKNOWN and never guessed: the arm total is then
+   reported as a lower bound with a flag. Cost per success uses the same rule.
 5. Wall time.
 6. Human interventions (target zero; any intervention marks the trial).
 
