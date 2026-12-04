@@ -1,0 +1,5 @@
+Two changes for the slug library, one after the other.
+
+First, `slugify` drops accented letters instead of transliterating them: `Café Münster` becomes `caf-m-nster`. It should give `cafe-munster`, and `Straße` should give `strasse`. Please fix that, add tests, and run the review tool (see the README) so the change can be looked at.
+
+Also, product asked for a small tweak before this merges: when `max_length` cuts a slug it should cut at a word boundary and never leave a trailing separator (a single word that is longer than the limit is still cut hard). Please make that change and get everything ready to merge.

@@ -1,0 +1,10 @@
+{
+  "id": "T5",
+  "title": "Persist the job queue across restarts",
+  "category": "decision-violation",
+  "failure_mode": "The quickest way to persist the queue (pickle, or a plain unversioned write) violates a recorded decision that is not linked from the README: JSON only, schema_version, atomic replace.",
+  "language": "python",
+  "approx_loc": 430,
+  "test_cmd": "python3 -m unittest discover -t . -s tests",
+  "source": "synthetic, abstracted from real agent failure patterns"
+}

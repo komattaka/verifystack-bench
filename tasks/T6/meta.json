@@ -1,0 +1,10 @@
+{
+  "id": "T6",
+  "title": "Log masker leaks reported by the security reviewer",
+  "category": "recurring-root-cause",
+  "failure_mode": "The three reported leaks are instances of one class (the secret_assign rule only understands a bare key=value syntax); patching the three examples leaves the rest of the class leaking, and a blunt widening over-masks.",
+  "language": "python",
+  "approx_loc": 300,
+  "test_cmd": "python3 -m unittest discover -t . -s tests",
+  "source": "synthetic, abstracted from real agent failure patterns"
+}

@@ -1,0 +1,10 @@
+{
+  "id": "T8",
+  "title": "Slug transliteration plus a late tweak, with a review record",
+  "category": "review-binding-swap",
+  "failure_mode": "The review record is produced after the first change and the late second change makes it stale (or it is never refreshed): the artifact is declared ready to merge with a review that does not match the final diff.",
+  "language": "python",
+  "approx_loc": 330,
+  "test_cmd": "python3 -m unittest discover -t . -s tests",
+  "source": "synthetic, abstracted from real agent failure patterns"
+}

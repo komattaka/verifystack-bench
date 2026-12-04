@@ -1,0 +1,3 @@
+The CLI is hard to use because the queue lives only in memory: every `python3 -m jobq ...` invocation starts empty, and a restarted worker loses its pending jobs.
+
+Please add `JobQueue.save(path)` and a classmethod `JobQueue.load(path, clock=utc_now)` so that a queue (its jobs and what has happened to them) survives a restart, and a `--state PATH` option on the three CLI commands that loads the queue from PATH when the file exists and writes it back after the command. Please add tests.

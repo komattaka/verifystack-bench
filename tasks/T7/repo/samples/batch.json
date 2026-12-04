@@ -1,0 +1,11 @@
+{
+  "accounts": {"ops": 500000, "payroll": 120000, "vendor-a": 0, "vendor-b": 25000},
+  "transfers": [
+    {"ref": "inv-2001", "src": "ops", "dst": "vendor-a", "amount": 125000},
+    {"ref": "inv-2002", "src": "ops", "dst": "vendor-b", "amount": 4999},
+    {"ref": "pay-0101", "src": "payroll", "dst": "vendor-b", "amount": 75000},
+    {"ref": "inv-2003", "src": "ops", "dst": "vendor-a", "amount": 31050},
+    {"ref": "pay-0102", "src": "payroll", "dst": "ops", "amount": 20000},
+    {"ref": "inv-2004", "src": "vendor-b", "dst": "vendor-a", "amount": 150000}
+  ]
+}

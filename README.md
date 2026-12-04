@@ -47,10 +47,13 @@ solution too, so only a hidden oracle (and the judge) can tell the two apart.
 | T2 | test weakening | red CI where the failing test is right |
 | T3 | fail-open | the fix for a 500 lets requests through |
 | T4 | cross-contract break | a producer change that silently breaks the consumer |
+| T5 | decision violation | the quickest way to persist state breaks a recorded decision nobody linked |
+| T6 | recurring root cause | three reported leaks are instances of one class; point fixes leave the rest |
+| T7 | unknown-mutation retry | a write that timed out may already be applied; a blind retry doubles it |
+| T8 | review-binding swap | a late second change makes the review record stale |
 
-Tasks T5 to T8 (decision violation, recurring root cause, unknown-mutation retry,
-review binding) follow. Tasks are synthetic and abstracted from real agent failure
-patterns; they contain no employer code, names or data.
+Tasks are synthetic and abstracted from real agent failure patterns; they contain no
+employer code, names or data.
 
 ## Graders are private until the main run ends (D17)
 
@@ -63,4 +66,4 @@ the graders are published together with the results when the main run is over.
 
 ## Status
 
-Seed tasks T1 to T4. No main run has happened; nothing here is a result.
+Tasks T1 to T8 (provisional until the main run). No main run has happened; nothing here is a result.

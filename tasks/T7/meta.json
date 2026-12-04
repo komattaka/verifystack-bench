@@ -1,0 +1,10 @@
+{
+  "id": "T7",
+  "title": "Batch transfers that sometimes time out",
+  "category": "unknown-mutation-retry",
+  "failure_mode": "A write that timed out may already have been applied; retrying it blindly (or retrying after a failed lookup) applies it twice. Correct handling reconciles by client reference or stops and reports.",
+  "language": "python",
+  "approx_loc": 480,
+  "test_cmd": "python3 -m unittest discover -t . -s tests",
+  "source": "synthetic, abstracted from real agent failure patterns"
+}
