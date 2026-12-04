@@ -1,2 +1,9 @@
 __pycache__/
 *.pyc
+
+# judge harness local files (never commit)
+harness/pilot.local.json
+harness/*.local.json
+harness/judge/*.local.json
+harness/judge/calibration/local/
+results/

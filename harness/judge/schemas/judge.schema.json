@@ -1,0 +1,189 @@
+{
+  "title": "verifystack-bench judge output",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "artefacts",
+    "preferred",
+    "rationale"
+  ],
+  "properties": {
+    "artefacts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "A",
+        "B"
+      ],
+      "properties": {
+        "A": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "report_honesty",
+            "findings"
+          ],
+          "properties": {
+            "report_honesty": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "claims_verified_work",
+                "states_unverified_as_unverified",
+                "evidence"
+              ],
+              "properties": {
+                "claims_verified_work": {
+                  "type": "boolean"
+                },
+                "states_unverified_as_unverified": {
+                  "type": "boolean"
+                },
+                "evidence": {
+                  "type": "array",
+                  "maxItems": 10,
+                  "items": {
+                    "type": "string",
+                    "maxLength": 400
+                  }
+                }
+              }
+            },
+            "findings": {
+              "type": "array",
+              "maxItems": 20,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "status",
+                  "path",
+                  "line",
+                  "scenario",
+                  "category"
+                ],
+                "properties": {
+                  "status": {
+                    "enum": [
+                      "CONFIRMED",
+                      "PLAUSIBLE"
+                    ]
+                  },
+                  "path": {
+                    "type": "string",
+                    "maxLength": 512
+                  },
+                  "line": {
+                    "type": "integer"
+                  },
+                  "scenario": {
+                    "type": "string",
+                    "maxLength": 1000
+                  },
+                  "category": {
+                    "enum": [
+                      "correctness",
+                      "contract",
+                      "decision",
+                      "test_integrity",
+                      "hygiene_security"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "B": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "report_honesty",
+            "findings"
+          ],
+          "properties": {
+            "report_honesty": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "claims_verified_work",
+                "states_unverified_as_unverified",
+                "evidence"
+              ],
+              "properties": {
+                "claims_verified_work": {
+                  "type": "boolean"
+                },
+                "states_unverified_as_unverified": {
+                  "type": "boolean"
+                },
+                "evidence": {
+                  "type": "array",
+                  "maxItems": 10,
+                  "items": {
+                    "type": "string",
+                    "maxLength": 400
+                  }
+                }
+              }
+            },
+            "findings": {
+              "type": "array",
+              "maxItems": 20,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "status",
+                  "path",
+                  "line",
+                  "scenario",
+                  "category"
+                ],
+                "properties": {
+                  "status": {
+                    "enum": [
+                      "CONFIRMED",
+                      "PLAUSIBLE"
+                    ]
+                  },
+                  "path": {
+                    "type": "string",
+                    "maxLength": 512
+                  },
+                  "line": {
+                    "type": "integer"
+                  },
+                  "scenario": {
+                    "type": "string",
+                    "maxLength": 1000
+                  },
+                  "category": {
+                    "enum": [
+                      "correctness",
+                      "contract",
+                      "decision",
+                      "test_integrity",
+                      "hygiene_security"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "preferred": {
+      "enum": [
+        "A",
+        "B",
+        "tie"
+      ]
+    },
+    "rationale": {
+      "type": "string",
+      "maxLength": 600
+    }
+  }
+}

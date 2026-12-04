@@ -1,0 +1,6 @@
+{
+  "MODEL_AUTHOR": "<fill in: author model name, same for A0 and A2>",
+  "EFFORT_AUTHOR": "<fill in: low|medium|high|xhigh|max>",
+  "AUTHOR_MAX_USD": "<fill in: per-trial cap, e.g. 1.00>",
+  "VERIFYSTACK_DIR": "<fill in: absolute path of the verifystack checkout, no spaces>"
+}

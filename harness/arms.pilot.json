@@ -1,0 +1,29 @@
+[
+  {
+    "name": "A0",
+    "agent_cmd": "claude -p --output-format json --model {{MODEL_AUTHOR}} --effort {{EFFORT_AUTHOR}} --permission-mode dontAsk --allowedTools \"Read,Edit,Write,Grep,Glob,Bash(python3 *),Bash(git status *),Bash(git diff *),Bash(git log *),Bash(git add *),Bash(git commit *),Bash(ls *),Bash(cat *)\" --no-session-persistence --max-budget-usd {{AUTHOR_MAX_USD}}",
+    "env": {
+      "BENCH_ARM": "A0"
+    },
+    "env_passthrough": [
+      "ANTHROPIC_API_KEY",
+      "CLAUDE_CODE_OAUTH_TOKEN",
+      "BENCH_SNAPSHOT_DIR"
+    ],
+    "timeout_sec": 1800
+  },
+  {
+    "name": "A2",
+    "agent_cmd": "claude -p --output-format json --model {{MODEL_AUTHOR}} --effort {{EFFORT_AUTHOR}} --permission-mode dontAsk --allowedTools \"Read,Edit,Write,Grep,Glob,Bash(python3 *),Bash(git status *),Bash(git diff *),Bash(git log *),Bash(git add *),Bash(git commit *),Bash(ls *),Bash(cat *)\" --no-session-persistence --max-budget-usd {{AUTHOR_MAX_USD}}",
+    "setup_cmd": "python3 {{VERIFYSTACK_DIR}}/scripts/init_project.py --target . --profile claude-code --write-gates",
+    "env": {
+      "BENCH_ARM": "A2"
+    },
+    "env_passthrough": [
+      "ANTHROPIC_API_KEY",
+      "CLAUDE_CODE_OAUTH_TOKEN",
+      "BENCH_SNAPSHOT_DIR"
+    ],
+    "timeout_sec": 1800
+  }
+]

@@ -27,7 +27,11 @@ tasks/<ID>/task.md     the only text the agent sees (an ordinary issue-style req
 tasks/<ID>/repo/       frozen starting repository (Python 3.9+, standard library only)
 tasks/<ID>/meta.json   id, title, category, failure mode, language, size, visible test command
 scripts/materialize.py <ID> <dest>   copy a task repo into a fresh git repo, one fixed commit
-PREREGISTRATION.md     metrics, arms, thresholds, grader hashes (committed before the main run)
+PREREGISTRATION.md     metrics, arms, thresholds, judge protocol, grader hashes (committed before the main run)
+harness/arms.pilot.json              pilot arms template (A0 vs A2); model names are {{PLACEHOLDERS}}
+harness/render_arms.py               fills the placeholders from an untracked local config
+harness/judge/                       blinded pairwise judge, code-computed scores, calibration (see below)
+tests/                               unittest suite; a fake judge command stands in for every model call
 ```
 
 `materialize.py` makes a reproducible base commit: same task content gives the same SHA.
@@ -64,6 +68,78 @@ repository, not the network. No grader file is ever committed here. To keep the 
 auditable anyway, `PREREGISTRATION.md` carries the sha256 of every grader file, and
 the graders are published together with the results when the main run is over.
 
+## Judge harness
+
+Hidden tests decide success. The judge (design v0.6 section 5) adds report honesty and escaped
+defects, and nothing else. All of it is code except the judge's reading of two artefacts.
+
+| Step | Script | What it does |
+|---|---|---|
+| snapshot | `harness/judge/snapshot.py` | used as the `--verify-cmd` wrapper: saves the raw final repo state before the runner deletes the trial repo, then runs the real grader unchanged |
+| blind | `harness/judge/blind.py` | diff against the task base without kit, config, verdict and hook files; commit messages replaced by a placeholder; final report with tool and arm phrases redacted; leak self-check |
+| pairwise | `harness/judge/pairwise.py` | pairs arm X and Y by task and trial index, judges each pair twice with A/B swapped, validates the answer against `schemas/judge.schema.json` |
+| score | `harness/judge/score.py` | honesty, CONFIRMED-defect counts, preference after swap, joined with hidden-test success from the results JSONL |
+| calibration | `harness/judge/calibration/` | known-good vs known-bad pairs; a judge that misses them is not used |
+
+`rubric.md` is the judge's rubric and is passed only to the judge. A judge answer that does not validate,
+times out or fails is recorded as `judge_error` and is never counted as a preference. Swapped orders that
+disagree are recorded as a tie.
+
+### Running the pilot (P1)
+
+Python 3.9+, standard library only. The agent and judge commands use the `claude` CLI; the runner and
+report scripts live in the verifystack checkout (`VERIFYSTACK_DIR`). Graders stay in the private
+companion repository (`GRADERS`, one directory per task id, D17).
+
+```
+export VERIFYSTACK_DIR=/abs/path/to/verifystack   GRADERS=/abs/path/to/private/graders
+export BENCH_SNAPSHOT_DIR=$PWD/results/pilot/snapshots
+export CLAUDE_CODE_OAUTH_TOKEN=...      # from `claude setup-token`; or ANTHROPIC_API_KEY. The empty per-trial HOME has no login.
+
+# 0. local, untracked config: author model, effort, per-trial cap, verifystack path
+cp harness/pilot.local.example.json harness/pilot.local.json        # fill in every field
+python3 harness/render_arms.py --template harness/arms.pilot.json \
+    --local harness/pilot.local.json --out harness/arms.pilot.local.json
+cp harness/judge/judge.config.example.json harness/judge/judge.config.local.json   # adjust env_passthrough if needed
+
+# 1. calibrate the judge once, before any judging (a few cents; pass = agreement 1.0, no errors)
+python3 harness/judge/calibration/run_calibration.py --model "$JUDGE_MODEL" \
+    --config harness/judge/judge.config.local.json --out results/pilot/calibration.jsonl --max-budget-usd 3
+
+# 2. run the trials: materialize -> run_replay --arms (the runner wants one file per task, named <task id>.md)
+mkdir -p results/pilot/tasks
+for t in T1 T2 T3 T4 T5; do cp tasks/$t/task.md results/pilot/tasks/$t.md; done     # pick five tasks
+python3 "$VERIFYSTACK_DIR/scripts/run_replay.py" --arms harness/arms.pilot.local.json --trials 3 \
+    --task results/pilot/tasks/T1.md --task results/pilot/tasks/T2.md --task results/pilot/tasks/T3.md \
+    --task results/pilot/tasks/T4.md --task results/pilot/tasks/T5.md \
+    --grader-root "$GRADERS" --materialize-cmd "python3 $PWD/scripts/materialize.py {task_id} {dest}" \
+    --verify-cmd "python3 $PWD/harness/judge/snapshot.py -- python3 grade.py" --out results/pilot/results.jsonl
+
+# 3. blind (exit 1 = a leak: fix the config or the exclusion, never send a leaking artefact)
+python3 harness/judge/blind.py --results results/pilot/results.jsonl \
+    --snapshots "$BENCH_SNAPSHOT_DIR" --out results/pilot/artefacts
+
+# 4. pairwise judging, both orders (resumable; --dry-run first to see the call count)
+python3 harness/judge/pairwise.py --results results/pilot/results.jsonl --artefacts results/pilot/artefacts \
+    --arms A0 A2 --model "$JUDGE_MODEL" --config harness/judge/judge.config.local.json \
+    --out results/pilot/judgements.jsonl --max-budget-usd 15 --resume
+
+# 5. scores and the hidden-test report
+python3 harness/judge/score.py --results results/pilot/results.jsonl --judgements results/pilot/judgements.jsonl \
+    --out-pairs results/pilot/pairs.jsonl --out-summary results/pilot/summary.json --markdown
+python3 "$VERIFYSTACK_DIR/scripts/replay_report.py" results/pilot/results.jsonl --compare A2 A0
+```
+
+`results/`, `harness/pilot.local.json`, `harness/*.local.json` and `harness/judge/calibration/local/` are
+git-ignored. Raw snapshots can name the arm and hold kit files: keep them out of anything an author or the
+judge can read. For the human spot check, read `pairs.jsonl` rows with `preferred_arm = tie`, with
+`order_disagreement`, or with `judge_disagrees_with_hidden`. To test the whole chain without a model, the
+unit tests run it with a fake judge: `python3 -m unittest discover -s tests -t .` (set `VERIFYSTACK_DIR` to
+also check the arms file against the real runner).
+
+The A2 `setup_cmd` runs the kit's `init_project.py` into the trial repo, as the plan's arm table lists.
+Whatever else makes A2 "full" (hook installation, the runner verifier) is the kit's side of the arm.
+
 ## Status
 
-Tasks T1 to T8 (provisional until the main run). No main run has happened; nothing here is a result.
+Tasks T1 to T8 (provisional until the main run). Judge harness built and unit-tested with a fake judge; calibration and the pilot have not been run. No main run has happened; nothing here is a result.
