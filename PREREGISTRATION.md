@@ -33,10 +33,11 @@ change the pre-registered main-run protocol. Runbook: `PILOT.md`.
 | Trials | N = 3 per task per arm = 30 author trials |
 | `AUTHOR_MAX_USD` (author `--max-budget-usd`, per trial) | 0.75 |
 | `PER_REVIEW_CAP_USD` (nested verifier `--max-budget-usd`, per review) | 0.5 |
+| `PER_TRIAL_VERIFIER_CAP_USD` (cumulative nested verifier spend per A2 trial; `harness/runner_tee.py` makes each review's budget min(`PER_REVIEW_CAP_USD`, remaining) and makes no call once nothing remains: verdict INCONCLUSIVE, `bench_verifier_budget_exhausted`) | 0.5 |
 | Judge `--max-budget-usd` per call (local judge config) | 0.5 |
 | Auth | `ANTHROPIC_API_KEY`, exported in the owner's shell only; `CLAUDE_CODE_OAUTH_TOKEN` unset |
 
-Budget, USD 50 in total:
+Budget, USD 50 in total (planned caps; every one is enforced by the harness):
 
 | Item | Cap | USD |
 |---|---|---:|
@@ -44,22 +45,27 @@ Budget, USD 50 in total:
 | Pairwise judge (`pairwise.py --max-budget-usd 15`; 30 pairs x 2 orders = up to 60 calls) | 15 | 15.00 |
 | Author trials A0: 15 x `AUTHOR_MAX_USD` | 15 x 0.75 | 11.25 |
 | Author trials A2: 15 x `AUTHOR_MAX_USD` | 15 x 0.75 | 11.25 |
-| Nested verifier, A2: one review per trial at `PER_REVIEW_CAP_USD` | 15 x 0.5 | 7.50 |
-| Planned total (author trials incl. nested verifier = 11.25 + 11.25 + 7.50 = 30.00) | | 48.00 |
-| Headroom (smoke run: 1 task x A2 x 1 trial, at most 0.75 + 1 x 0.5 = 1.25) | | 2.00 |
+| Nested verifier, A2: 15 x `PER_TRIAL_VERIFIER_CAP_USD` (cumulative per trial) | 15 x 0.5 | 7.50 |
+| Planned total (author 30 x 0.75 = 22.50, verifier 15 x 0.5 = 7.50, calibration 3, judge 15) | | 48.00 |
+| Smoke run (1 task x A2 x 1 trial): 0.75 + 0.5 | | 1.25 |
+| Planned total plus smoke | | 49.25 |
+| Margin to the USD 50 stop | | 0.75 |
 
-Worst case: the author cap bounds the author's own spend per trial and `PER_REVIEW_CAP_USD` bounds each
-nested review, but the number of reviews an A2 author starts is not capped by the harness. The planned
-total of 48.00 plus the 1.25 smoke run is 49.25, which holds at one review per A2 trial and no cap
-overshoot. Both budget checks (judge, calibration) run before a call, so each can overshoot by one call
-(at most 0.5), and `claude --max-budget-usd` is checked between turns. Above that, only the stop rule below
-bounds the spend.
+Worst case: the planned caps alone fit in USD 50 (49.25). Beyond the caps only per-call overshoot remains:
+the judge budgets (calibration, pairwise) are checked before a call and count what the output file already
+records (`cost_usd` on every judgement record, so `--resume` does not restart from 0), so each can overshoot
+by at most one call (at most 0.5, the per-call judge cap; 1.00 for both); `claude --max-budget-usd` (author,
+verifier, judge call) is checked between turns, so a call can exceed its own flag by one turn, which the
+harness does not bound; a nested verifier killed on timeout leaves no log line and is counted as unknown.
+All of these are only covered by the stop rule below, so the final spend can exceed 49.25 by that
+overshoot but never silently.
 
 Stop rule: abort when cumulative spend (smoke, author trials, nested verifier, calibration, pairwise judge)
-reaches USD 50. The check is `python3 results/spend_check.py` from `PILOT.md`, which sums
-`harness/judge/cost.py` (`cost_summary`: author cost plus nested verifier cost per arm) and the `spent_usd` of
-the saved judge outputs; it runs after every task and before the pairwise step, and exits 3 at USD 50. Spend
-that is not reported is UNKNOWN and makes the total a lower bound (`>=`); it is never guessed.
+reaches USD 50. The check is `python3 harness/judge/cost.py ... --cap-usd 50` (the `spend_check` function in
+`PILOT.md`): it sums author cost plus nested verifier cost per arm (`cost_summary`) and the `cost_usd` of every
+judgement record (a call with no reported cost counts at `assumed_cost_usd`, 0.5), runs after every task and
+before the pairwise step, and exits 3 at USD 50. Spend that is not reported is UNKNOWN and makes the total a
+lower bound (`>=`); it is never guessed.
 
 ## Metrics (per arm, per task)
 

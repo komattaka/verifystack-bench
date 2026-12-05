@@ -161,6 +161,36 @@ class SkipAndResumeTest(PairwiseCase):
 
 
 class CostAndPromptTest(PairwiseCase):
+    def test_every_record_carries_cost_and_known_flag(self):
+        self.setup_trials({(X, 1): (GOOD, None), (Y, 1): (OTHER, None)})
+        _, recs, _ = self.run_pairs("marker", FAKE_MARKER="GOODMARK")  # no cost reported: counted at the assumed 0.5
+        self.assertEqual({(r["cost_usd"], r["cost_known"]) for r in recs}, {(0.5, False)})
+        _, recs, _ = self.run_pairs("envelope", out=self.dir / "e.jsonl", FAKE_MARKER="GOODMARK")
+        self.assertEqual({(r["cost_usd"], r["cost_known"]) for r in recs}, {(0.25, True)})
+
+    def test_resume_budget_starts_from_the_recorded_spend(self):
+        self.setup_trials({(X, 1): (GOOD, None), (Y, 1): (OTHER, None), (X, 2): (GOOD, None), (Y, 2): (OTHER, None)})
+        out = self.dir / "j.jsonl"
+        summary, recs, _ = self.run_pairs("envelope", out=out, max_budget=0.6, FAKE_MARKER="GOODMARK")
+        self.assertTrue(summary["budget_stopped"])  # 0.25 + 0.25 + 0.25 >= 0.6 stops before the 4th call
+        spent = sum(r["cost_usd"] for r in recs)
+        self.assertAlmostEqual(spent, 0.75)
+        summary, recs2, judge = self.run_pairs("envelope", out=out, resume=True, max_budget=0.6, FAKE_MARKER="GOODMARK")
+        self.assertEqual(judge.calls, 0)  # the counter began at 0.75, over the 0.6 budget: no call is made
+        self.assertTrue(summary["budget_stopped"])
+        self.assertAlmostEqual(summary["prior_spent_usd"], 0.75)
+        self.assertEqual(len(recs2), len(recs))
+        summary, recs3, judge = self.run_pairs("envelope", out=out, resume=True, max_budget=1.1, FAKE_MARKER="GOODMARK")
+        self.assertEqual(judge.calls, 1)  # 0.75 recorded + 0.25 for the last missing call
+        self.assertAlmostEqual(summary["spent_usd"], 1.0)
+        self.assertFalse(summary["budget_stopped"])
+
+    def test_records_without_cost_count_at_the_assumed_cost(self):
+        self.assertEqual(pairwise.record_cost({"status": "ok"}, 0.5), 0.5)
+        self.assertEqual(pairwise.record_cost({"status": "skipped"}, 0.5), 0.0)
+        self.assertEqual(pairwise.record_cost({"status": "ok", "cost_usd": None}, 0.5), 0.5)
+        self.assertEqual(pairwise.record_cost({"status": "ok", "cost_usd": 0.1}, 0.5), 0.1)
+
     def test_claude_envelope_is_unwrapped_and_cost_read(self):
         self.setup_trials({(X, 1): (GOOD, None), (Y, 1): (OTHER, None)})
         _, recs, judge = self.run_pairs("envelope", FAKE_MARKER="GOODMARK")

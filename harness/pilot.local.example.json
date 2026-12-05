@@ -3,6 +3,7 @@
   "EFFORT_AUTHOR": "<fill in: low|medium|high|xhigh|max>",
   "AUTHOR_MAX_USD": "<fill in: per-trial cap, e.g. 1.00>",
   "PER_REVIEW_CAP_USD": "0.5",
+  "PER_TRIAL_VERIFIER_CAP_USD": "0.5",
   "BENCH_DIR": "<fill in: absolute path of this verifystack-bench checkout, no spaces>",
   "VERIFYSTACK_DIR": "<fill in: absolute path of the verifystack checkout, no spaces>"
 }

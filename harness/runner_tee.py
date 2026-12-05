@@ -8,7 +8,16 @@ the same patch-id overwrites. This wrapper runs the real command with the same s
 and exit code back unchanged, and appends one JSON line per invocation to `<git-common-dir>/bench-verifier.jsonl`
 (the git directory of the trial repository, outside the tree; the runner's disposable worktree shares it).
 `harness/judge/snapshot.py` reads that log before the trial repo is deleted. A logging failure never changes the
-runner's result. Known limit: on a runner timeout the kit kills only this wrapper (SIGKILL), so the log line for
+runner's result.
+
+Per-trial verifier budget (hard cap): before each call the wrapper sums the cost already in that log (a logged
+call with no reported cost counts at the per-review cap), sets the call's `--max-budget-usd` to
+min(per-review cap, remaining) and, when nothing remains, does NOT start the command: it prints a
+`claude -p --output-format json` error result (`is_error: true`, subtype `bench_verifier_budget_exhausted`)
+that `vs review --runner` extracts as an error, i.e. verdict INCONCLUSIVE, and logs the skipped call.
+`--per-trial-cap-usd` (default: env `PER_TRIAL_VERIFIER_CAP_USD`, else 0.5) is the cumulative cap; the
+per-review cap is the `--max-budget-usd` already in the command (else env `PER_REVIEW_CAP_USD`, else 0.5).
+`claude --max-budget-usd` is checked between turns, so one call can overshoot its flag by a turn. Known limit: on a runner timeout the kit kills only this wrapper (SIGKILL), so the log line for
 that invocation is missing and the cost is counted as unknown through the run-directory cross-check.
 
 Standard library only (Python 3.9+).
@@ -26,15 +35,69 @@ from typing import List, Optional
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from harness.verifier_usage import TEE_LOG_NAME, git_common_dir  # noqa: E402
+from harness.verifier_usage import TEE_LOG_NAME, git_common_dir, parse_claude_result  # noqa: E402
+
+DEFAULT_CAP_USD = 0.5
+EXHAUSTED_REASON = "bench_verifier_budget_exhausted"
+BUDGET_FLAG = "--max-budget-usd"
 
 
-def _log(stdout: bytes, exit_code: Optional[int]) -> None:
+def _positive(value: Optional[str], default: float) -> float:
+    try:
+        number = float(value) if value not in (None, "") else default
+    except ValueError:
+        return default
+    return number if number > 0 else default
+
+
+def spent_so_far(per_review_cap: float) -> float:
+    """Spend already logged for this trial repository; a call with no reported cost counts at the per-review cap.
+    An unreadable log counts as fully spent (fail closed)."""
+    common = git_common_dir(Path.cwd())
+    if common is None or not (common / TEE_LOG_NAME).is_file():
+        return 0.0
+    try:
+        lines = (common / TEE_LOG_NAME).read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return float("inf")
+    total = 0.0
+    for line in lines:
+        if not line.strip():
+            continue
+        try:
+            stdout = json.loads(line).get("stdout")
+        except (ValueError, AttributeError):
+            stdout = None
+        cost = parse_claude_result(stdout)["total_cost_usd"] if isinstance(stdout, str) else None
+        total += cost if cost is not None else per_review_cap
+    return total
+
+
+def exhausted_result(spent: float, cap: float) -> bytes:
+    """A `claude -p --output-format json` error result: `vs review --runner` records it as an error (INCONCLUSIVE)."""
+    obj = {"type": "result", "subtype": EXHAUSTED_REASON, "is_error": True, "total_cost_usd": 0.0,
+           "result": f"{EXHAUSTED_REASON}: spent {spent:.4f} of {cap:.4f} USD for this trial; no model call was made",
+           "reason": EXHAUSTED_REASON}
+    return (json.dumps(obj, sort_keys=True) + "\n").encode("utf-8")
+
+
+def cap_command(command: List[str], per_review_cap: float, remaining: float) -> List[str]:
+    """Copy of `command` whose --max-budget-usd is min(per-review cap, remaining) (added when missing)."""
+    argv = list(command)
+    if BUDGET_FLAG in argv and argv.index(BUDGET_FLAG) + 1 < len(argv):
+        i = argv.index(BUDGET_FLAG)
+        del argv[i:i + 2]
+    return argv + [BUDGET_FLAG, f"{min(per_review_cap, remaining):.4f}"]
+
+
+def _log(stdout: bytes, exit_code: Optional[int], skipped: Optional[str] = None) -> None:
     try:
         common = git_common_dir(Path.cwd())
         if common is None:
             raise OSError("no git directory")
         rec = {"exit": exit_code, "stdout": stdout.decode("utf-8", errors="replace")}
+        if skipped:
+            rec["skipped"] = skipped
         with (common / TEE_LOG_NAME).open("a", encoding="utf-8", newline="\n") as fh:
             fh.write(json.dumps(rec, sort_keys=True) + "\n")
     except (OSError, ValueError) as exc:
@@ -44,10 +107,26 @@ def _log(stdout: bytes, exit_code: Optional[int]) -> None:
 def main(argv: Optional[List[str]] = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     if "--" not in args or args.index("--") == len(args) - 1:
-        sys.stderr.write("usage: runner_tee.py -- <command...>\n")
+        sys.stderr.write("usage: runner_tee.py [--per-trial-cap-usd X] -- <command...>\n")
         return 2
     command = args[args.index("--") + 1:]
-    data = None if sys.stdin is None or sys.stdin.isatty() else sys.stdin.buffer.read()
+    head = args[:args.index("--")]
+    trial_arg = head[head.index("--per-trial-cap-usd") + 1] if "--per-trial-cap-usd" in head and head.index("--per-trial-cap-usd") + 1 < len(head) else None
+    trial_cap = _positive(trial_arg if trial_arg is not None else os.environ.get("PER_TRIAL_VERIFIER_CAP_USD"), DEFAULT_CAP_USD)
+    in_command = command[command.index(BUDGET_FLAG) + 1] if BUDGET_FLAG in command and command.index(BUDGET_FLAG) + 1 < len(command) else None
+    review_cap = _positive(in_command if in_command is not None else os.environ.get("PER_REVIEW_CAP_USD"), DEFAULT_CAP_USD)
+    data = None if sys.stdin is None or sys.stdin.isatty() else sys.stdin.buffer.read()  # drained also when skipping
+    spent = spent_so_far(review_cap)
+    remaining = trial_cap - spent
+    if remaining <= 0:  # nothing left for this trial: no model call
+        out = exhausted_result(spent, trial_cap)
+        _log(out, 0, EXHAUSTED_REASON)
+        sys.stdout.buffer.write(out)
+        sys.stdout.buffer.flush()
+        sys.stderr.write(f"runner_tee: {EXHAUSTED_REASON} (spent {spent:.4f} of {trial_cap:.4f} USD)\n")
+        return 0
+    if BUDGET_FLAG in command:
+        command = cap_command(command, review_cap, remaining)
     try:
         proc = subprocess.run(command, input=data, stdin=None if data is not None else subprocess.DEVNULL,
                               capture_output=True, check=False, env=dict(os.environ))

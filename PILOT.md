@@ -9,7 +9,7 @@
 | 著者モデル (A0, A2) | `claude-sonnet-5-5`、effort `medium` |
 | 判定モデル | `claude-opus-5-5` (本実行は最上位の著者モデルと `claude-fable-5-2` の判定) |
 | タスク / アーム | T1, T2, T3, T7, T8 / A0, A2、各 N=3 (著者 30 試行) |
-| 試行あたりの上限 | `AUTHOR_MAX_USD` 0.75、`PER_REVIEW_CAP_USD` 0.5 |
+| 試行あたりの上限 | `AUTHOR_MAX_USD` 0.75、`PER_REVIEW_CAP_USD` 0.5 (検証器 1 回)、`PER_TRIAL_VERIFIER_CAP_USD` 0.5 (1 試行の検証器の累計。`runner_tee.py` が強制する) |
 | 認証 | `ANTHROPIC_API_KEY` を自分のシェルで export するだけ |
 
 ## 0. 前提条件
@@ -78,6 +78,7 @@ cat > harness/pilot.local.json <<'JSON'
   "EFFORT_AUTHOR": "medium",
   "AUTHOR_MAX_USD": "0.75",
   "PER_REVIEW_CAP_USD": "0.5",
+  "PER_TRIAL_VERIFIER_CAP_USD": "0.5",
   "BENCH_DIR": "/Users/takaaki.komazaki/git/komattaka/verifystack-bench",
   "VERIFYSTACK_DIR": "/Users/takaaki.komazaki/git/komattaka/verifystack"
 }
@@ -86,6 +87,7 @@ JSON
 
 `harness/judge/judge.config.local.json`。サンプルとの差は 2 つ: `env_passthrough` を `ANTHROPIC_API_KEY` のみにしたことと、
 判定 1 回の費用に上限 `--max-budget-usd 0.5` を付けたこと(付けないと 1 回分の費用に上限がなく、最悪ケースを数値で押さえられない)。
+判定の費用は 1 回ごとに判定結果の JSONL (`cost_usd`、`cost_known`) へ記録される。費用が報告されなかった回は `assumed_cost_usd` で数える。
 
 ```bash
 cat > harness/judge/judge.config.local.json <<'JSON'
@@ -102,44 +104,24 @@ cat > harness/judge/judge.config.local.json <<'JSON'
 JSON
 ```
 
-アームファイルの生成、タスクファイルの準備、累計費用チェッカー(`results/` 配下なのでコミットされない)の作成:
+アームファイルの生成、タスクファイルの準備、累計費用チェックのシェル関数の定義:
 
 ```bash
 python3 harness/render_arms.py --template harness/arms.pilot.json \
     --local harness/pilot.local.json --out harness/arms.pilot.local.json
 python3 -c "import json;print([a['name'] for a in json.load(open('harness/arms.pilot.local.json'))])"    # ['A0', 'A2']
 
-mkdir -p results/pilot/tasks results/pilot/judge-spend results/smoke
+mkdir -p results/pilot/tasks results/smoke
 for t in T1 T2 T3 T7 T8; do cp tasks/$t/task.md results/pilot/tasks/$t.md; done
 
-cat > results/spend_check.py <<'PY'
-import glob, json, sys
-from pathlib import Path
-sys.path.insert(0, ".")
-from harness.judge import cost
-
-LIMIT = 50.0
-total, lower = 0.0, False
-for name in ("smoke", "pilot"):
-    res = Path(f"results/{name}/results.jsonl")
-    if not res.is_file():
-        continue
-    rows = [json.loads(line) for line in res.read_text().splitlines() if line.strip()]
-    for a in cost.cost_summary(rows, Path(f"results/{name}/snapshots")):
-        print(f"{name:6} {a['arm']:3} trials={a['trials']:2} author={a['author_usd']:.4f} verifier={a['verifier_usd']:.4f} "
-              f"verifier_runs={a['verifier_invocations']} unknown(author/verifier)={a['author_unknown_trials']}/{a['verifier_unknown_trials']}")
-        total += a["total_usd"]
-        lower = lower or a["total_is_lower_bound"]
-judge = 0.0
-for f in sorted(glob.glob("results/pilot/judge-spend/*.json")):
-    judge += float(json.loads(Path(f).read_text()).get("spent_usd") or 0.0)
-print(f"judge (calibration + pairwise) = {judge:.4f}")
-grand = total + judge
-print(f"CUMULATIVE {'>= ' if lower else ''}{grand:.4f} USD of {LIMIT:.0f}")
-if grand >= LIMIT:
-    print("STOP: cumulative spend reached the limit. Do not run anything else.")
-    sys.exit(3)
-PY
+# 累計費用 (著者 + 検証器 + 判定)。コミット済みの harness/judge/cost.py を呼ぶだけで、results/ 配下にコードは作らない。
+# 存在しないファイルは飛ばす。合計が 50 以上なら終了コード 3 (STOP)。
+spend_check() {
+  python3 "$BENCH_DIR/harness/judge/cost.py" \
+      --trials results/smoke/results.jsonl results/smoke/snapshots \
+      --trials results/pilot/results.jsonl results/pilot/snapshots \
+      --judgements results/pilot/calibration.jsonl results/pilot/judgements.jsonl --cap-usd 50
+}
 ```
 
 モデルを呼ばない事前確認(30 レコードの計画が出ること。`--dry-run` は何も実行しない):
@@ -171,7 +153,7 @@ python3 "$VERIFYSTACK_DIR/scripts/run_replay.py" --arms results/smoke/arms.A2.js
     --out results/smoke/results.jsonl
 ```
 
-想定費用: 著者 USD 0.2 から 0.75(上限 0.75)に、検証器 1 回あたり最大 0.5。多くは合計 USD 1 前後、最大でも検証器 2 回で約 1.75(見込みで、実測前の推定)。
+想定費用: 著者 USD 0.2 から 0.75(上限 0.75)に、検証器は 1 試行の累計で最大 0.5 (`PER_TRIAL_VERIFIER_CAP_USD`。使い切ると検証器は呼ばれず INCONCLUSIVE)。多くは合計 USD 1 前後、上限は 1.25。
 
 続行する前に確認すること:
 
@@ -186,14 +168,14 @@ for line in open("results/smoke/results.jsonl"):
 PY
 ls results/smoke/snapshots/T1/A2/*/
 cat results/smoke/snapshots/T1/A2/*/verifier_usage.json
-python3 results/spend_check.py
+spend_check
 ```
 
 - `void` が false、`void_reason` が null、`timed_out` が false。
 - `usage.total_cost_usd` が数値(null なら著者費用が取れていない。ここで止まる)。
 - `grader.exit` が 0 か 1 で、グレーダー自体のエラーではない(スモークで成功しなくてもよい)。
 - `raw.json` と `verifier_usage.json` がある。`verifier_usage.json` は `cost_complete: true`。`invocations` が 0 なら著者が検証器を使っていない(許容。ただしその旨を後で報告する)。
-- `spend_check.py` の CUMULATIVE が想定内(USD 2 未満)。
+- `spend_check` の TOTAL が想定内(USD 2 未満)。`verifier_usage.json` の `total_cost_usd` が 0.5 (`PER_TRIAL_VERIFIER_CAP_USD`) を大きく超えていないこと。
 
 どれかが外れたら進まず、出力を貼って相談する。
 
@@ -204,9 +186,8 @@ python3 results/spend_check.py
 
 ```bash
 python3 harness/judge/calibration/run_calibration.py --model "$JUDGE_MODEL" \
-    --config harness/judge/judge.config.local.json --out results/pilot/calibration.jsonl --max-budget-usd 3 \
-    | tee results/pilot/judge-spend/calibration-$(date +%s).json
-python3 results/spend_check.py
+    --config harness/judge/judge.config.local.json --out results/pilot/calibration.jsonl --max-budget-usd 3
+spend_check
 ```
 
 ## 5. 本実行 (タスクごとに 1 回ずつ、毎回累計費用を確認)
@@ -221,7 +202,7 @@ for t in T1 T2 T3 T7 T8; do
       --grader-root "$GRADERS" --materialize-cmd "python3 $BENCH_DIR/scripts/materialize.py {task_id} {dest}" \
       --verify-cmd "python3 $BENCH_DIR/harness/judge/snapshot.py -- python3 grade.py" \
       --out results/pilot/results.jsonl
-  python3 results/spend_check.py || { echo "stopped by the spend rule after $t"; break; }
+  spend_check || { echo "stopped by the spend rule after $t"; break; }
 done
 ```
 
@@ -242,14 +223,14 @@ python3 harness/judge/pairwise.py --results results/pilot/results.jsonl --artefa
     --out results/pilot/judgements.jsonl --max-budget-usd 15 --dry-run
 ```
 
-実行。累計費用が USD 50 未満であることを確認してから。exit 4 は予算停止(`--resume` で続きから。ただし再開のたびに予算カウンタが 0 から始まるので、都度 `spend_check.py` を見る)。
+実行。累計費用が USD 50 未満であることを確認してから。exit 4 は予算停止(`--resume` で続きから。予算カウンタは出力ファイルに記録済みの `cost_usd` の合計から始まるので、再開しても 0 に戻らない)。
 
 ```bash
-python3 results/spend_check.py && \
+spend_check && \
 python3 harness/judge/pairwise.py --results results/pilot/results.jsonl --artefacts results/pilot/artefacts \
     --arms A0 A2 --model "$JUDGE_MODEL" --config harness/judge/judge.config.local.json \
-    --out results/pilot/judgements.jsonl --max-budget-usd 15 --resume \
-    | tee results/pilot/judge-spend/pairwise-$(date +%s).json
+    --out results/pilot/judgements.jsonl --max-budget-usd 15 --resume
+spend_check
 ```
 
 ## 8. スコア
@@ -263,12 +244,11 @@ python3 "$VERIFYSTACK_DIR/scripts/replay_report.py" results/pilot/results.jsonl 
 
 ## 9. 費用
 
-`harness/judge/cost.py` は関数のみでコマンドラインが無い。試行の費用表(著者、検証器、合計)は `score.py --snapshots` が
-`results/pilot/score.md` の末尾に出す(`summary.json` の `costs`)。判定の費用は判定結果の JSONL に残らないため、
-ステップ 4 と 7 で保存した出力の `spent_usd` から合算する。最終の累計は次で出る。
+試行の費用表(著者、検証器、合計)は `score.py --snapshots` が `results/pilot/score.md` の末尾に出す(`summary.json` の `costs`)。
+最終の累計は、smoke と本実行の試行、校正と判定の全記録から `cost.py` が合算する。手で数値を写す手順は無い。
 
 ```bash
-python3 results/spend_check.py | tee results/pilot/cost.txt
+spend_check | tee results/pilot/cost.txt        # 最後の行は JSON の要約 (author_usd, verifier_usd, judge_usd, total_usd, total_is_lower_bound)
 ```
 
 ## 10. 返送してほしいもの
@@ -279,7 +259,7 @@ python3 results/spend_check.py | tee results/pilot/cost.txt
 - `$BENCH_DIR/results/pilot/score.md` と `results/pilot/summary.json`
 - `$BENCH_DIR/results/pilot/replay_report.md`
 - `$BENCH_DIR/results/pilot/cost.txt` の全文
-- `$BENCH_DIR/results/pilot/judge-spend/*.json` (校正の `passed` と `spent_usd`、ペアワイズの `spent_usd`)
+- `$BENCH_DIR/results/pilot/calibration.jsonl` と、校正コマンドが標準出力に出した要約 JSON (`passed`)
 - `$BENCH_DIR/results/pilot/pairs.jsonl` のうち `preferred_arm` が `tie`、`order_disagreement`、`judge_disagrees_with_hidden` の行
 - スモークの確認出力(step 3)で気になった点
 
@@ -287,5 +267,5 @@ python3 results/spend_check.py | tee results/pilot/cost.txt
 
 ## 中止基準
 
-累計費用が USD 50 に達したら中止する(`results/spend_check.py` が終了コード 3 と `STOP` を出す)。
+累計費用が USD 50 に達したら中止する(`spend_check` が終了コード 3 と `STOP` を出す)。
 その時点で走っているコマンドはその 1 回が終わるまで待ち、以降は何も実行しない。

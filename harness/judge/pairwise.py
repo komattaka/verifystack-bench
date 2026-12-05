@@ -276,13 +276,14 @@ class Judge:
         result, cost, kind = parse_judge_output(out) if not timed_out and rc == 0 else (None, None, None)
         counted = cost if cost is not None else self.cfg["assumed_cost_usd"]
         self.spent_usd += counted
+        # the record carries the counted cost: the reported one, or `assumed_cost_usd` when none was reported
         record: Dict[str, Any] = {
             "status": "judge_error",
             "result": None,
             "error_kind": None,
             "error": None,
-            "cost_usd": cost,
-            "cost_assumed": cost is None,
+            "cost_usd": counted,
+            "cost_known": cost is not None,
         }
         if timed_out:
             record.update(error_kind="timeout", error=f"no answer within {self.cfg['timeout_sec']:.0f}s")
@@ -300,6 +301,22 @@ class Judge:
             return record
         record.update(status="ok", result=result)
         return record
+
+
+def record_cost(rec: Dict[str, Any], assumed_usd: float) -> float:
+    """Counted cost of one judgement record. A record without a usable `cost_usd` (a skipped record, or one
+    written before costs were recorded) counts at `assumed_usd` only when it was a judge call."""
+    value = rec.get("cost_usd")
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value)
+    return float(assumed_usd) if rec.get("status") in ("ok", "judge_error") else 0.0
+
+
+def recorded_spend(path: Path, assumed_usd: float) -> float:
+    """Sum of the counted cost of every record already in `path` (0.0 when there is no file)."""
+    if not Path(path).is_file():
+        return 0.0
+    return sum(record_cost(r, assumed_usd) for r in load_jsonl(path))
 
 
 def judgement_key(rec: Dict[str, Any]) -> Tuple[Any, ...]:
@@ -391,6 +408,9 @@ def run_pairs(
     if resume and out_path.is_file():
         for rec in load_jsonl(out_path):
             done[judgement_key(rec)] = rec
+    # the budget counts what the output file already records (also on --resume, never from 0)
+    prior = recorded_spend(out_path, judge.cfg["assumed_cost_usd"]) if not dry_run else 0.0
+    judge.spent_usd = prior
     summary = {"pairs": 0, "calls": 0, "skipped": 0, "judge_errors": 0, "ok": 0, "spent_usd": 0.0, "budget_stopped": False}
     for task, trial in plan_pairs(index, arm_x, arm_y, tasks):
         summary["pairs"] += 1
@@ -441,7 +461,8 @@ def run_pairs(
         except BudgetExceeded:
             summary["budget_stopped"] = True
             break
-    summary["spent_usd"] = round(judge.spent_usd, 6)
+    summary["prior_spent_usd"] = round(prior, 6)
+    summary["spent_usd"] = round(judge.spent_usd, 6)  # cumulative: prior + this run
     return summary
 
 

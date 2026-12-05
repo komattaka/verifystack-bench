@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import os
 import subprocess
@@ -125,6 +127,92 @@ class TeeTest(unittest.TestCase):
                 os.chdir(old)
 
 
+class TripCapTest(unittest.TestCase):
+    """Hard cumulative per-trial verifier cap in runner_tee.py (no model is ever called here)."""
+
+    TEE = str(BENCH_ROOT / "harness" / "runner_tee.py")
+
+    def run_tee(self, repo, command, *head, env=None):
+        full = dict(os.environ, **(env or {}))
+        full.pop("PER_TRIAL_VERIFIER_CAP_USD", None) if env is None else None
+        return subprocess.run([sys.executable, self.TEE, *head, "--", *command], cwd=str(repo), input=b"brief",
+                              capture_output=True, check=False, env=full)
+
+    def fake_runner(self, tmp, marker):
+        """A command that records its argv and the fact that it ran, standing in for `claude -p`."""
+        script = Path(tmp) / "fake_claude.py"
+        script.write_text(
+            "import json, sys\n"
+            f"open({str(marker)!r}, 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n"
+            "sys.stdin.read()\n"
+            "print(json.dumps({'type': 'result', 'subtype': 'success', 'is_error': False, 'total_cost_usd': 0.3}))\n",
+            encoding="utf-8")
+        return [sys.executable, str(script), "-p", "--max-budget-usd", "0.5"]
+
+    def test_second_call_gets_the_remaining_budget_and_third_is_not_made(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = init_repo(Path(tmp) / "r")
+            marker = Path(tmp) / "calls.log"
+            cmd = self.fake_runner(tmp, marker)
+            r1 = self.run_tee(repo, cmd, "--per-trial-cap-usd", "0.5")
+            r2 = self.run_tee(repo, cmd, "--per-trial-cap-usd", "0.5")  # 0.3 spent, 0.2 left
+            r3 = self.run_tee(repo, cmd, "--per-trial-cap-usd", "0.5")  # 0.6 spent: nothing left
+            calls = [json.loads(x) for x in marker.read_text().splitlines()]
+            self.assertEqual(len(calls), 2)  # the third call never started the command
+            self.assertEqual(calls[0][calls[0].index("--max-budget-usd") + 1], "0.5000")
+            self.assertEqual(calls[1][calls[1].index("--max-budget-usd") + 1], "0.2000")
+            self.assertEqual((r1.returncode, r2.returncode, r3.returncode), (0, 0, 0))
+            out = json.loads(r3.stdout)
+            self.assertEqual((out["type"], out["is_error"], out["reason"]), ("result", True, "bench_verifier_budget_exhausted"))
+            log = [json.loads(x) for x in (vu.git_common_dir(repo) / vu.TEE_LOG_NAME).read_text().splitlines()]
+            self.assertEqual(len(log), 3)
+            self.assertEqual(log[2]["skipped"], "bench_verifier_budget_exhausted")
+
+    def test_exhausted_result_is_an_error_the_kit_extractor_rejects(self):
+        sys.path.insert(0, str(Path(os.environ.get("VERIFYSTACK_DIR") or BENCH_ROOT.parent / "verifystack") / "scripts"))
+        try:
+            from verifystack import runner as vs_runner
+        except ImportError:
+            self.skipTest("verifystack checkout not available")
+        finally:
+            sys.path.pop(0)
+        ext = vs_runner.extract("claude-json", 0, runner_tee.exhausted_result(0.6, 0.5), b"", None)
+        self.assertIsNone(ext.findings_raw)
+        self.assertEqual(ext.outcome, "error")
+
+    def test_unknown_cost_counts_at_the_per_review_cap(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = init_repo(Path(tmp) / "r")
+            common = vu.git_common_dir(repo)
+            (common / vu.TEE_LOG_NAME).write_text(json.dumps({"exit": 1, "stdout": "garbage"}) + "\n", encoding="utf-8")
+            marker = Path(tmp) / "calls.log"
+            res = self.run_tee(repo, self.fake_runner(tmp, marker), "--per-trial-cap-usd", "0.5")  # 0.5 assumed: exhausted
+            self.assertFalse(marker.exists())
+            self.assertEqual(json.loads(res.stdout)["reason"], "bench_verifier_budget_exhausted")
+
+    def test_cap_comes_from_the_environment_and_defaults_to_half_a_dollar(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = init_repo(Path(tmp) / "r")
+            marker = Path(tmp) / "calls.log"
+            cmd = self.fake_runner(tmp, marker)
+            self.run_tee(repo, cmd, env={"PER_TRIAL_VERIFIER_CAP_USD": "0.35"})
+            self.run_tee(repo, cmd, env={"PER_TRIAL_VERIFIER_CAP_USD": "0.35"})  # 0.3 spent, 0.05 left
+            calls = [json.loads(x) for x in marker.read_text().splitlines()]
+            self.assertEqual(calls[1][calls[1].index("--max-budget-usd") + 1], "0.0500")
+        self.assertEqual(runner_tee._positive(None, 0.5), 0.5)
+        self.assertEqual(runner_tee._positive("-1", 0.5), 0.5)
+
+    def test_setup_bakes_the_trial_cap_into_the_runner(self):
+        runner = {"tool": "claude-code", "argv": ["claude", "-p"], "extract": "claude-json"}
+        argv = sv.bound_runner(runner, "0.5", per_trial_cap_usd="0.4")["argv"]
+        self.assertEqual(argv[2:5], ["--per-trial-cap-usd", "0.4", "--"])
+        arms = json.loads((BENCH_ROOT / "harness" / "arms.pilot.json").read_text())
+        a2 = next(a for a in arms if a["name"] == "A2")
+        self.assertIn("--per-trial-verifier-cap-usd {{PER_TRIAL_VERIFIER_CAP_USD}}", a2["setup_cmd"])
+        example = json.loads((BENCH_ROOT / "harness" / "pilot.local.example.json").read_text())
+        self.assertEqual(example["PER_TRIAL_VERIFIER_CAP_USD"], "0.5")
+
+
 class BoundRunnerTest(unittest.TestCase):
     RUNNER = {"tool": "claude-code", "argv": ["claude", "-p", "--model", "{model}", "--no-session-persistence"], "extract": "claude-json"}
 
@@ -194,6 +282,58 @@ class CostSummaryTest(unittest.TestCase):
         self.assertEqual(quiet(score.main, ["--results", str(results), "--judgements", str(jud), "--snapshots", str(self.snaps),
                                             "--out-summary", str(out)]), 0)
         self.assertEqual(json.loads(out.read_text())["costs"][0]["total_usd"], 1.5)
+
+
+class CostCliTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.tmp, ignore_errors=True))
+        snap = self.tmp / "snaps" / "T1" / "A2" / "0"
+        snap.mkdir(parents=True)
+        (snap / "verifier_usage.json").write_text(json.dumps({"invocations": 1, "total_cost_usd": 0.5, "cost_complete": True}))
+        r = record("A2", "T1", 0, True)
+        r["usage"] = {"total_cost_usd": 1.0}
+        write_jsonl(self.tmp / "results.jsonl", [r])
+        write_jsonl(self.tmp / "j1.jsonl", [
+            {"status": "ok", "cost_usd": 0.25, "cost_known": True},
+            {"status": "judge_error", "cost_usd": 0.5, "cost_known": False},
+            {"status": "skipped", "cost_usd": None},
+        ])
+        write_jsonl(self.tmp / "j2.jsonl", [{"status": "ok"}])  # old record, no cost: counted at the assumed cost
+
+    def run_cli(self, *extra):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            code = cost.main(["--trials", str(self.tmp / "results.jsonl"), str(self.tmp / "snaps"),
+                              "--judgements", str(self.tmp / "j1.jsonl"), str(self.tmp / "j2.jsonl"), *extra])
+        return code, json.loads(out.getvalue().splitlines()[-1])
+
+    def test_sums_author_verifier_judge(self):
+        code, summary = self.run_cli()
+        self.assertEqual(code, 0)
+        self.assertEqual((summary["author_usd"], summary["verifier_usd"], summary["judge_usd"]), (1.0, 0.5, 1.25))
+        self.assertEqual((summary["judge_calls"], summary["judge_assumed_calls"]), (3, 2))
+        self.assertEqual(summary["total_usd"], 2.75)
+        self.assertFalse(summary["total_is_lower_bound"])
+
+    def test_cap_exits_3_at_or_above_and_0_below(self):
+        self.assertEqual(self.run_cli("--cap-usd", "2.75")[0], 3)
+        self.assertEqual(self.run_cli("--cap-usd", "2.76")[0], 0)
+        code, summary = self.run_cli("--cap-usd", "1")
+        self.assertEqual(code, 3)
+        self.assertTrue(summary["cap_reached"])
+
+    def test_missing_files_are_skipped_and_unknown_is_a_lower_bound(self):
+        (self.tmp / "snaps" / "T1" / "A2" / "0" / "verifier_usage.json").unlink()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = cost.main(["--trials", str(self.tmp / "results.jsonl"), str(self.tmp / "snaps"),
+                              "--trials", str(self.tmp / "nope.jsonl"), str(self.tmp / "nope"),
+                              "--judgements", str(self.tmp / "absent.jsonl")])
+        self.assertEqual(code, 0)
+        summary = json.loads(out.getvalue().splitlines()[-1])
+        self.assertTrue(summary["total_is_lower_bound"])
+        self.assertEqual(summary["total_usd"], 1.0)
 
 
 if __name__ == "__main__":
