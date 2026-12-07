@@ -7,8 +7,11 @@ read. Use this script as the `--verify-cmd`:
     --verify-cmd 'python3 /path/to/harness/judge/snapshot.py -- python3 grade.py'
 
 It runs with the grader's working directory and environment, so it sees `VERIFYSTACK_TRIAL_WORKTREE`,
-`VERIFYSTACK_COMMIT` (the task base), `VERIFYSTACK_TRIAL` and `VERIFYSTACK_TASK_ID`, plus two variables
-the pilot arms file sets: `BENCH_ARM` (arm name) and `BENCH_SNAPSHOT_DIR` (absolute output root).
+`VERIFYSTACK_COMMIT` (the task base), `VERIFYSTACK_TRIAL`, `VERIFYSTACK_TASK_ID` and `VERIFYSTACK_ARM`
+(the arm name, set by the runner), plus `BENCH_SNAPSHOT_DIR` (absolute output root, exported in the
+host shell). The arm is read from `VERIFYSTACK_ARM`, falling back to `BENCH_ARM` (the older pilot arms
+file variable, which the runner no longer passes to the grader). With neither set the snapshot is not
+saved and the reason is reported on stderr.
 
 It writes `<BENCH_SNAPSHOT_DIR>/<task>/<arm>/<trial>/raw.json` (unblinded diff and commit count; it can
 name the arm, so keep it out of anything the judge or an author can read) and, next to it,
@@ -50,7 +53,10 @@ def write_snapshot(env: "os._Environ[str]") -> Path:
     if not root.is_absolute():
         raise ValueError("BENCH_SNAPSHOT_DIR must be an absolute path")
     task = _component(env["VERIFYSTACK_TASK_ID"], "task id")
-    arm = _component(env["BENCH_ARM"], "arm name")
+    arm_raw = env.get("VERIFYSTACK_ARM") or env.get("BENCH_ARM")
+    if not arm_raw:
+        raise ValueError("arm name unknown: set VERIFYSTACK_ARM (or BENCH_ARM)")
+    arm = _component(arm_raw, "arm name")
     trial = _component(env["VERIFYSTACK_TRIAL"], "trial")
     base = env["VERIFYSTACK_COMMIT"]
     if not base:

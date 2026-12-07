@@ -31,10 +31,10 @@ unset CLAUDE_CODE_OAUTH_TOKEN
 ## 1. ディレクトリと verifystack の最新化
 
 ```bash
-export BENCH_DIR=/Users/takaaki.komazaki/git/komattaka/verifystack-bench
-export VERIFYSTACK_DIR=/Users/takaaki.komazaki/git/komattaka/verifystack
+export BENCH_DIR=$HOME/git/komattaka/verifystack-bench
+export VERIFYSTACK_DIR=$HOME/git/komattaka/verifystack
 export JUDGE_MODEL=claude-opus-5-5
-export GRADERS=/abs/path/to/private/graders     # 非公開 graders リポジトリ。<GRADERS>/T1/grade.py のように 1 タスク 1 ディレクトリ。BENCH_DIR の外に置く
+export GRADERS=$HOME/git/komattaka/verifystack-bench-graders     # 非公開 graders リポジトリ (komattaka/verifystack-bench-graders)。<GRADERS>/T1/grade.py のように 1 タスク 1 ディレクトリ。BENCH_DIR の外に置く
 export BENCH_SNAPSHOT_DIR=$BENCH_DIR/results/pilot/snapshots
 
 cd "$BENCH_DIR" && git pull --ff-only origin main
@@ -72,15 +72,15 @@ git check-ignore -v harness/pilot.local.json harness/judge/judge.config.local.js
 `harness/pilot.local.json`:
 
 ```bash
-cat > harness/pilot.local.json <<'JSON'
+cat > harness/pilot.local.json <<JSON
 {
   "MODEL_AUTHOR": "claude-sonnet-5-5",
   "EFFORT_AUTHOR": "medium",
   "AUTHOR_MAX_USD": "0.75",
   "PER_REVIEW_CAP_USD": "0.5",
   "PER_TRIAL_VERIFIER_CAP_USD": "0.5",
-  "BENCH_DIR": "/Users/takaaki.komazaki/git/komattaka/verifystack-bench",
-  "VERIFYSTACK_DIR": "/Users/takaaki.komazaki/git/komattaka/verifystack"
+  "BENCH_DIR": "$BENCH_DIR",
+  "VERIFYSTACK_DIR": "$VERIFYSTACK_DIR"
 }
 JSON
 ```

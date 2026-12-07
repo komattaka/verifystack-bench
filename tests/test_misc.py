@@ -109,12 +109,28 @@ class SnapshotTest(unittest.TestCase):
         self.assertIn("+x = 2", raw["diff"])
         self.assertIn(".verifystack/run/a.json", raw["diff"])  # raw is unblinded; blind.py strips it later
 
+    def test_arm_from_verifystack_arm_without_bench_arm(self):
+        env = dict(self.env, VERIFYSTACK_ARM="A9")
+        del env["BENCH_ARM"]
+        res = self.run_wrapper(env, sys.executable, "-c", "pass")
+        self.assertEqual(res.returncode, 0)
+        self.assertTrue((self.dir / "snaps" / "T1" / "A9" / "2" / "raw.json").is_file())
+
+    def test_verifystack_arm_wins_over_bench_arm(self):
+        env = dict(self.env, VERIFYSTACK_ARM="A9")
+        res = self.run_wrapper(env, sys.executable, "-c", "pass")
+        self.assertEqual(res.returncode, 0)
+        self.assertTrue((self.dir / "snaps" / "T1" / "A9" / "2" / "raw.json").is_file())
+        self.assertFalse((self.dir / "snaps" / "T1" / "A2").exists())
+
     def test_snapshot_failure_never_changes_the_grade(self):
         env = dict(self.env)
         del env["BENCH_ARM"]
+        env.pop("VERIFYSTACK_ARM", None)
         res = self.run_wrapper(env, sys.executable, "-c", "print('graded')")
         self.assertEqual((res.returncode, res.stdout), (0, "graded\n"))
         self.assertIn("not saved", res.stderr)
+        self.assertIn("VERIFYSTACK_ARM", res.stderr)
         self.assertFalse((self.dir / "snaps").exists())
 
     def test_unsafe_path_component_is_refused(self):
