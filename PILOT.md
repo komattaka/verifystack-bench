@@ -16,7 +16,7 @@
 
 ```bash
 claude --version        # 2.1.x 以上 (確認時点: 2.1.311)。--effort / --max-budget-usd / --json-schema が必要
-python3 --version       # 3.9 以上 (標準ライブラリのみ。確認時点: 3.9.6)
+python3 --version       # 3.12 以上 (verifystack の vs が要求する。3.9 だと A2 のセットアップが失敗する)
 git --version
 ```
 
