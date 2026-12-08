@@ -10,7 +10,7 @@
 | 判定モデル | `claude-opus-5-5` (本実行は最上位の著者モデルと `claude-fable-5-2` の判定) |
 | タスク / アーム | T1, T2, T3, T7, T8 / A0, A2、各 N=3 (著者 30 試行) |
 | 試行あたりの上限 | `AUTHOR_MAX_USD` 0.75、`PER_REVIEW_CAP_USD` 0.5 (検証器 1 回)、`PER_TRIAL_VERIFIER_CAP_USD` 0.5 (1 試行の検証器の累計。`runner_tee.py` が強制する) |
-| 認証 | `ANTHROPIC_API_KEY` を自分のシェルで export するだけ |
+| 認証 | サブスクリプションの OAuth トークン (`claude setup-token`) を `CLAUDE_CODE_OAUTH_TOKEN` として自分のシェルで export する (会社の方針で API キーは作れない) |
 
 ## 0. 前提条件
 
@@ -20,13 +20,25 @@ python3 --version       # 3.9 以上 (標準ライブラリのみ。確認時点
 git --version
 ```
 
-API キーは自分で入力する(この文書にも履歴にも残さないなら `read -rs ANTHROPIC_API_KEY` でも可)。
-サブスクリプション用トークンが残っていると API 予算ではなくそちらが使われうるので外す。
+認証は、サブスクリプションの OAuth トークンを使う(会社の方針で Anthropic API キーは作らない)。
+試行は空の HOME と `CLAUDE_CONFIG_DIR` で動くので、キーチェーンのログインは試行からは見えない。トークンは環境変数で渡す。
+`claude setup-token` は一度だけ、オーナー自身が対話で実行する(ブラウザ認証が要る。トークンはこの文書にも履歴にも残さない)。
+出力されたトークンを次の `read` に貼る(入力は画面に出ない)。
 
 ```bash
-export ANTHROPIC_API_KEY=...        # ここは自分で入力する
-unset CLAUDE_CODE_OAUTH_TOKEN
+claude setup-token                                   # 一度だけ。オーナーが対話で実行する
+read -rs CLAUDE_CODE_OAUTH_TOKEN && export CLAUDE_CODE_OAUTH_TOKEN && unset ANTHROPIC_API_KEY
 ```
+
+`unset ANTHROPIC_API_KEY` は残す。API キーが環境に残っているとトークンより優先されうるため。
+API キーの使用が許される環境でだけ、代替として `read -rs ANTHROPIC_API_KEY && export ANTHROPIC_API_KEY && unset CLAUDE_CODE_OAUTH_TOKEN` でもよい(アームと判定の設定は両方の変数を通す)。
+トークンは試行へ `env_passthrough` で渡り、A2 のネストした検証器(`vs review --runner` から `runner_tee.py` 経由の `claude -p`)にも環境が継承される。
+`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` は設定しない(これが真だと Claude Code が子プロセスから資格情報を外す。GitHub Actions 上でも同じ)。
+
+サブスクリプションでは、利用は従量課金ではなくプランの利用上限に数えられる。
+`total_cost_usd` と `--max-budget-usd` が OAuth 認証でも期待どおり動くかどうかは、step 3 のスモークで確認する(下の確認項目)。
+USD の数値は Claude Code が報告する費用の推定値であり、請求額ではない。
+プランのレート制限で実行が止まることがある。止まった試行は void か失敗として記録される。その場合は影響を受けたタスクのループだけをやり直す(step 5 末尾の「やり直し」)。
 
 ## 1. ディレクトリと verifystack の最新化
 
@@ -85,7 +97,7 @@ cat > harness/pilot.local.json <<JSON
 JSON
 ```
 
-`harness/judge/judge.config.local.json`。サンプルとの差は 2 つ: `env_passthrough` を `ANTHROPIC_API_KEY` のみにしたことと、
+`harness/judge/judge.config.local.json`。サンプルとの差は 2 つ: `env_passthrough` を `CLAUDE_CODE_OAUTH_TOKEN` と `ANTHROPIC_API_KEY` にしたこと(設定されているほうだけが渡る)と、
 判定 1 回の費用に上限 `--max-budget-usd 0.5` を付けたこと(付けないと 1 回分の費用に上限がなく、最悪ケースを数値で押さえられない)。
 判定の費用は 1 回ごとに判定結果の JSONL (`cost_usd`、`cost_known`) へ記録される。費用が報告されなかった回は `assumed_cost_usd` で数える。
 
@@ -94,6 +106,7 @@ cat > harness/judge/judge.config.local.json <<'JSON'
 {
   "judge_cmd": "claude -p --model {model} --output-format json --json-schema {schema} --tools \"\" --no-session-persistence --disable-slash-commands --max-budget-usd 0.5",
   "env_passthrough": [
+    "CLAUDE_CODE_OAUTH_TOKEN",
     "ANTHROPIC_API_KEY"
   ],
   "env": {},
@@ -172,7 +185,7 @@ spend_check
 ```
 
 - `void` が false、`void_reason` が null、`timed_out` が false。
-- `usage.total_cost_usd` が数値(null なら著者費用が取れていない。ここで止まる)。
+- `usage.total_cost_usd` が数値(null なら OAuth 認証では費用が報告されておらず、USD の上限 `--max-budget-usd` と `spend_check` が効かない。ここで止まり、トークン数ベースの上限へ切り替える必要がある)。
 - `grader.exit` が 0 か 1 で、グレーダー自体のエラーではない(スモークで成功しなくてもよい)。
 - `raw.json` と `verifier_usage.json` がある。`verifier_usage.json` は `cost_complete: true`。`invocations` が 0 なら著者が検証器を使っていない(許容。ただしその旨を後で報告する)。
 - `spend_check` の TOTAL が想定内(USD 2 未満)。`verifier_usage.json` の `total_cost_usd` が 0.5 (`PER_TRIAL_VERIFIER_CAP_USD`) を大きく超えていないこと。
@@ -205,6 +218,31 @@ for t in T1 T2 T3 T7 T8; do
   spend_check || { echo "stopped by the spend rule after $t"; break; }
 done
 ```
+
+### やり直し (レート制限などで試行が void か失敗になったとき)
+
+`run_replay.py` は `--out` に追記するだけで、既存の記録を見ず、再開もしない。同じタスクをもう一度走らせると trial 1 から全部(2 アーム x 3 試行)が新たに走り、
+同じ (arm, task, trial) の記録が重複する。後段の `blind.py` / `pairwise.py` / `score.py` は重複を拒否する(fail closed)。スナップショットも同じパスに上書きされる。
+そのため、やり直す前にそのタスクの記録とスナップショットを退避し、退避先も `spend_check` に足す(使った費用は消えない)。
+
+```bash
+T=T3; N=1                                              # やり直すタスクと退避の通し番号
+D=results/pilot/discarded/$T-$N; mkdir -p "$D"
+python3 - "$T" "$D" <<'PY'
+import json, sys
+t, d = sys.argv[1], sys.argv[2]
+keep, drop = [], []
+for line in open("results/pilot/results.jsonl", encoding="utf-8"):
+    (drop if json.loads(line).get("task") == t else keep).append(line)
+open(d + "/results.jsonl", "w", encoding="utf-8").writelines(drop)
+open("results/pilot/results.jsonl", "w", encoding="utf-8").writelines(keep)
+PY
+mkdir -p "$D/snapshots"; mv "results/pilot/snapshots/$T" "$D/snapshots/$T"
+```
+
+退避先を累計に入れる(`spend_check` の関数に 1 行足す)。例: `--trials results/pilot/discarded/T3-1/results.jsonl results/pilot/discarded/T3-1/snapshots`。
+そのあと step 5 のループを、そのタスク 1 つだけで実行する(`for t in T3; do ...`)。出力は同じ `--out results/pilot/results.jsonl`。
+一部の試行だけを走らせる方法は無いので、そのタスクの 6 試行分の費用がもう一度かかる。
 
 ## 6. ブラインド化 (exit 1 は漏洩。設定か除外を直す。漏れたまま判定に送らない)
 

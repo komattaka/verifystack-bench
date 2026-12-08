@@ -1,8 +1,8 @@
 {
   "judge_cmd": "claude -p --model {model} --output-format json --json-schema {schema} --tools \"\" --no-session-persistence --disable-slash-commands",
   "env_passthrough": [
-    "ANTHROPIC_API_KEY",
-    "CLAUDE_CODE_OAUTH_TOKEN"
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "ANTHROPIC_API_KEY"
   ],
   "env": {},
   "timeout_sec": 900,

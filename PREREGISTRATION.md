@@ -35,7 +35,7 @@ change the pre-registered main-run protocol. Runbook: `PILOT.md`.
 | `PER_REVIEW_CAP_USD` (nested verifier `--max-budget-usd`, per review) | 0.5 |
 | `PER_TRIAL_VERIFIER_CAP_USD` (cumulative nested verifier spend per A2 trial; `harness/runner_tee.py` makes each review's budget min(`PER_REVIEW_CAP_USD`, remaining) and makes no call once nothing remains: verdict INCONCLUSIVE, `bench_verifier_budget_exhausted`) | 0.5 |
 | Judge `--max-budget-usd` per call (local judge config) | 0.5 |
-| Auth | `ANTHROPIC_API_KEY`, exported in the owner's shell only; `CLAUDE_CODE_OAUTH_TOKEN` unset |
+| Auth | Subscription OAuth token (`claude setup-token`, exported as `CLAUDE_CODE_OAUTH_TOKEN` in the owner's shell only); company policy forbids API keys. USD figures are Claude Code's reported cost estimates, verified at the smoke step |
 
 Budget, USD 50 in total (planned caps; every one is enforced by the harness):
 

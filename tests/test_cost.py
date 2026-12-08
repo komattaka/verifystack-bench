@@ -338,3 +338,38 @@ class CostCliTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OAuthTokenPassthroughTest(unittest.TestCase):
+    """The subscription OAuth token must reach every `claude` this harness launches (no model is called)."""
+
+    def test_runner_tee_forwards_the_token_to_the_nested_verifier(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = init_repo(Path(tmp) / "r")
+            code = "import os, sys; sys.stdin.read(); sys.stdout.write(os.environ.get('CLAUDE_CODE_OAUTH_TOKEN', 'MISSING'))"
+            env = dict(os.environ, CLAUDE_CODE_OAUTH_TOKEN="tok-test")
+            res = subprocess.run([sys.executable, str(BENCH_ROOT / "harness" / "runner_tee.py"), "--", sys.executable, "-c", code],
+                                 cwd=str(repo), input=b"brief", capture_output=True, check=False, env=env)
+            self.assertEqual(res.stdout.decode(), "tok-test")
+
+    def test_judge_env_forwards_the_token_under_isolated_home(self):
+        from harness.judge import pairwise
+        cfg = pairwise.load_judge_config(BENCH_ROOT / "harness" / "judge" / "judge.config.example.json")
+        old = {k: os.environ.get(k) for k in ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY")}
+        os.environ["CLAUDE_CODE_OAUTH_TOKEN"] = "tok-test"
+        os.environ.pop("ANTHROPIC_API_KEY", None)
+        try:
+            env = pairwise.judge_env(cfg, Path("/nonexistent/home"))
+        finally:
+            for k, v in old.items():
+                os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+        self.assertEqual(env.get("CLAUDE_CODE_OAUTH_TOKEN"), "tok-test")
+        self.assertNotIn("ANTHROPIC_API_KEY", env)
+        self.assertEqual(env["HOME"], "/nonexistent/home")
+
+    def test_arms_and_judge_configs_pass_the_token(self):
+        import json as _json
+        for arm in _json.loads((BENCH_ROOT / "harness" / "arms.pilot.json").read_text()):
+            self.assertIn("CLAUDE_CODE_OAUTH_TOKEN", arm["env_passthrough"])
+        cfg = _json.loads((BENCH_ROOT / "harness" / "judge" / "judge.config.example.json").read_text())
+        self.assertEqual(cfg["env_passthrough"], ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"])
