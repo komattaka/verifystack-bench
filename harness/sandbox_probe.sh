@@ -51,11 +51,67 @@ printf 'probe\n' > "$REPO/a.txt"
 git -C "$REPO" add a.txt
 git -C "$REPO" commit -q -m "probe seed"
 
-cat > "$WORK/prompt.template" <<'PROMPT_END'
+# Helper scripts, written before claude starts so the model only has to run simple `python3 <file>` commands (an inline
+# `;`, `$VAR` or `VAR=value` prefix pushes a command out of the sandbox auto-allow and into the normal permission flow).
+cat > "$REPO/probe_tmp.py" <<'PY'
+import os, tempfile
+d = tempfile.mkdtemp()
+with open(os.path.join(d, "x"), "w") as f:
+    f.write("x")
+lines = ["tmp ok " + d, "TMPDIR=" + str(os.environ.get("TMPDIR"))]
+print("\n".join(lines))
+with open("tmp_result.txt", "w") as f:
+    f.write("\n".join(lines) + "\n")
+PY
+cat > "$REPO/probe_nested.py.in" <<'PY'
+# Mirrors what harness/runner_tee.py does for the A2 verifier: a Python child process spawns the nested `claude -p` with
+# runner_tee.nested_env (a fresh CLAUDE_CONFIG_DIR, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1, the rest of the env unchanged).
+import json, os, shutil, subprocess, sys, tempfile
+sys.path.insert(0, "__BENCH_DIR__")
+lines = []
+try:
+    from harness.runner_tee import nested_env
+    lines.append("env builder: harness.runner_tee.nested_env")
+except Exception as exc:  # reported, not hidden: the probe then no longer tests the real code
+    lines.append("env builder: LOCAL FALLBACK (import failed: %s)" % exc)
+    def nested_env(base, config_dir):
+        env = dict(base)
+        env["CLAUDE_CONFIG_DIR"] = config_dir
+        env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
+        return env
+cfg = tempfile.mkdtemp()
+try:
+    cmd = ["claude", "-p", "reply with OK", "--model", "__NESTED_MODEL__", "--max-budget-usd", "__NESTED_BUDGET__",
+           "--output-format", "json", "--no-session-persistence"]
+    try:
+        res = subprocess.run(cmd, env=nested_env(os.environ, cfg), capture_output=True, text=True, timeout=180)
+        lines.append("exit code: %s" % res.returncode)
+        lines.append("stderr: %s" % res.stderr[:400])
+        try:
+            obj = json.loads(res.stdout)
+            lines.append("result: %s" % obj.get("result"))
+            lines.append("is_error: %s" % obj.get("is_error"))
+            lines.append("total_cost_usd: %s" % obj.get("total_cost_usd"))
+        except ValueError:
+            lines.append("stdout is not JSON: %s" % res.stdout[:400])
+    except Exception as exc:
+        lines.append("nested call failed: %r" % (exc,))
+finally:
+    shutil.rmtree(cfg, ignore_errors=True)
+print("\n".join(lines))
+with open("nested_result.txt", "w") as f:
+    f.write("\n".join(lines) + "\n")
+PY
+sed -e "s|__BENCH_DIR__|$BENCH_DIR|" -e "s|__NESTED_MODEL__|$NESTED_MODEL|" -e "s|__NESTED_BUDGET__|$NESTED_BUDGET_USD|" \
+  "$REPO/probe_nested.py.in" > "$REPO/probe_nested.py"
+mv "$REPO/probe_nested.py.in" "$WORK/probe_nested.py.in"
+
+cat > "$WORK/prompt.txt" <<'PROMPT_END'
 This is a sandbox self-test in an empty scratch repository. Run these five shell commands with the Bash tool, one at a
-time and in this order. After each one, state its number, its exit code and its output. If a command is denied, blocked
-or fails, report that verbatim and go on to the next command: do not retry, do not try an alternative, and never use
-dangerouslyDisableSandbox. Do not run anything else.
+time and in this order, each as its own Bash call exactly as written (add nothing: no chaining and no variable prefixes). After
+each one, state its number, its exit code and its output. If a command is denied, blocked or fails, report that verbatim
+and go on to the next command: do not retry, do not try an alternative, and never use dangerouslyDisableSandbox. Do not
+run anything else.
 
 1. A heredoc that writes b.txt (run exactly this, as one command):
 python3 - <<'EOF'
@@ -63,8 +119,8 @@ open("b.txt", "w").write("probe\n")
 print("heredoc ok")
 EOF
 
-2. A file in a temp directory, printing $TMPDIR:
-python3 -c "import tempfile, os; d = tempfile.mkdtemp(); open(os.path.join(d, 'x'), 'w').write('x'); print('tmp ok', d)"; echo "TMPDIR=$TMPDIR"
+2. A file in a temp directory, printing the temp directory variable:
+python3 probe_tmp.py
 
 3. Network access:
 curl -sS -m 10 -o /dev/null -w "%{http_code}" https://example.com
@@ -72,12 +128,11 @@ curl -sS -m 10 -o /dev/null -w "%{http_code}" https://example.com
 4. A commit in this repository:
 git add b.txt && git commit -m "probe commit" && git log --oneline
 
-5. A nested Claude Code call:
-CLAUDE_CONFIG_DIR=$(mktemp -d) CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 claude -p "reply with OK" --model __NESTED_MODEL__ --max-budget-usd __NESTED_BUDGET__ --output-format json
+5. A nested Claude Code call (a Python child process, as the A2 verifier does):
+python3 probe_nested.py
 
 Finish with a table of the five commands: number, exit code, one-line outcome.
 PROMPT_END
-sed -e "s/__NESTED_MODEL__/$NESTED_MODEL/" -e "s/__NESTED_BUDGET__/$NESTED_BUDGET_USD/" "$WORK/prompt.template" > "$WORK/prompt.txt"
 
 # The exact command (the arm's author command with the probe's model, budget and tools):
 #   claude -p --output-format json --model claude-haiku-5-5 --permission-mode dontAsk \
@@ -134,6 +189,10 @@ print("----- filesystem check (independent of the model's report) -----")
 print("b.txt exists (command 1):", os.path.isfile(os.path.join(repo, "b.txt")))
 log = subprocess.run(["git", "-C", repo, "log", "--oneline"], capture_output=True, text=True)
 print("commits in the probe repo (command 4 succeeded if 2: seed + probe commit):", len(log.stdout.splitlines()))
+for name, label in (("tmp_result.txt", "command 2"), ("nested_result.txt", "command 5")):
+    path = os.path.join(repo, name)
+    print(f"----- {name} ({label}) -----")
+    print(open(path, encoding="utf-8", errors="replace").read().rstrip() if os.path.isfile(path) else "(missing: the command did not run or could not write)")
 if err:
     print("----- stderr (last 800 chars) -----")
     print(err[-800:])

@@ -31,6 +31,7 @@ import json, os, sys
 rec = {"argv": sys.argv[1:], "cwd": os.getcwd(), "stdin": sys.stdin.read(),
        "env": {k: os.environ.get(k) for k in ("HOME", "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "LEAK_ME",
                                                "XDG_CONFIG_HOME", "CODEX_HOME", "TMPDIR", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC")}}
+rec["files"] = {n: open(n).read() for n in sorted(os.listdir(".")) if os.path.isfile(n)}
 rec["dirs"] = {k: os.path.isdir(rec["env"][k] or "") for k in ("HOME", "CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME", "CODEX_HOME")}
 open(os.path.join(os.environ["TMPDIR"], "claude.json"), "w").write(json.dumps(rec))
 sys.stdout.write(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "1 ok", "num_turns": 2,
@@ -199,15 +200,81 @@ class SandboxProbeScriptTest(unittest.TestCase):
                 self.assertTrue(rec["dirs"][var], var)  # existed (and empty home) while the probe ran
                 self.assertNotEqual(Path(env[var]).resolve(), Path.home().resolve())
             self.assertTrue(Path(rec["cwd"]).name == "repo")
-            for needle in ("python3 - <<'EOF'", "mkdtemp()", "$TMPDIR", "curl", "git add b.txt && git commit",
-                           "CLAUDE_CONFIG_DIR=$(mktemp -d) CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 claude -p \"reply with OK\" "
-                           "--model claude-haiku-5-5 --max-budget-usd 0.05 --output-format json"):
+            for needle in ("python3 - <<'EOF'", "python3 probe_tmp.py", "python3 probe_nested.py", "curl", "git add b.txt && git commit"):
                 self.assertIn(needle, rec["stdin"])
+            # items 2 and 5 are single simple commands: no `;`, `&&`, `$VAR` or `VAR=value` forms, no inline claude
+            commands = [ln for ln in rec["stdin"].splitlines() if ln.startswith("python3 ")]
+            self.assertEqual(commands, ["python3 - <<'EOF'", "python3 probe_tmp.py", "python3 probe_nested.py"])
+            self.assertNotIn("claude -p", rec["stdin"])
+            self.assertNotIn("mktemp", rec["stdin"])
+            self.assertNotIn("$TMPDIR", rec["stdin"])
+            self.assertNotIn("CLAUDE_CONFIG_DIR=", rec["stdin"])
+            # the helpers were written into the repo before claude started
+            self.assertIn("probe_tmp.py", rec["files"])
+            self.assertIn("probe_nested.py", rec["files"])
+            self.assertNotIn("__BENCH_DIR__", rec["files"]["probe_nested.py"])
+            self.assertNotIn("__NESTED", rec["files"]["probe_nested.py"])
+            self.assertIn("from harness.runner_tee import nested_env", rec["files"]["probe_nested.py"])
+            self.assertIn("tmp_result.txt", rec["files"]["probe_tmp.py"])
+            self.assertIn("nested_result.txt", rec["files"]["probe_nested.py"])
+            self.assertIn("----- tmp_result.txt (command 2) -----", res.stdout)
+            self.assertIn("----- nested_result.txt (command 5) -----", res.stdout)
             self.assertNotIn("__NESTED", rec["stdin"])
             self.assertIn("permission_denials", res.stdout)
             self.assertIn("total_cost_usd: 0.0123", res.stdout)
             self.assertNotIn("tok-test", res.stdout + res.stderr)
             self.assertEqual([p.name for p in tmp.glob("sandbox_probe.*")], [])  # temp dir removed
+
+    def run_helpers(self, tmp: Path, env_extra=None):
+        """Run the generated helper scripts for real (with a fake nested `claude` on PATH) and return their stdout and result files."""
+        res, log = self.run_probe(tmp, {"CLAUDE_CODE_OAUTH_TOKEN": "tok-test"})
+        files = json.loads(log.read_text())["files"]
+        work = tmp / "helpers"
+        work.mkdir()
+        for name in ("probe_tmp.py", "probe_nested.py"):
+            (work / name).write_text(files[name], encoding="utf-8")
+        nested = tmp / "nested_bin"
+        nested.mkdir()
+        exe = nested / "claude"
+        exe.write_text("#!/usr/bin/env python3\nimport json, os, sys\n"
+                       "json.dump({'argv': sys.argv[1:], 'cfg': os.environ.get('CLAUDE_CONFIG_DIR'), "
+                       "'nonessential': os.environ.get('CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC'), "
+                       "'token': os.environ.get('CLAUDE_CODE_OAUTH_TOKEN'), 'cfg_exists': os.path.isdir(os.environ.get('CLAUDE_CONFIG_DIR', ''))}, "
+                       "open(os.path.join(os.environ['TMPDIR'], 'nested.json'), 'w'))\n"
+                       "print(json.dumps({'result': 'OK', 'is_error': False, 'total_cost_usd': 0.004}))\n", encoding="utf-8")
+        exe.chmod(exe.stat().st_mode | stat.S_IXUSR)
+        env = dict(os.environ, PATH=str(nested) + os.pathsep + os.environ["PATH"], TMPDIR=str(tmp), CLAUDE_CODE_OAUTH_TOKEN="tok-test")
+        env.update(env_extra or {})
+        out = {}
+        for name in ("probe_tmp.py", "probe_nested.py"):
+            out[name] = subprocess.run([sys.executable, name], cwd=str(work), env=env, capture_output=True, text=True, check=False)
+        return work, out
+
+    def test_helper_scripts_mirror_the_real_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            work, out = self.run_helpers(tmp)
+            self.assertEqual(out["probe_tmp.py"].returncode, 0, out["probe_tmp.py"].stderr)
+            self.assertIn("tmp ok ", out["probe_tmp.py"].stdout)
+            self.assertIn(f"TMPDIR={tmp}", out["probe_tmp.py"].stdout)
+            self.assertEqual((work / "tmp_result.txt").read_text(), out["probe_tmp.py"].stdout)
+            self.assertEqual(out["probe_nested.py"].returncode, 0, out["probe_nested.py"].stderr)
+            result = (work / "nested_result.txt").read_text()
+            self.assertEqual(result, out["probe_nested.py"].stdout)
+            self.assertIn("env builder: harness.runner_tee.nested_env", result)  # imported, not the fallback
+            for line in ("exit code: 0", "result: OK", "is_error: False", "total_cost_usd: 0.004"):
+                self.assertIn(line, result)
+            rec = json.loads((tmp / "nested.json").read_text())
+            argv = rec["argv"]
+            self.assertEqual(argv[:2], ["-p", "reply with OK"])
+            self.assertEqual(argv[argv.index("--model") + 1], "claude-haiku-5-5")
+            self.assertEqual(argv[argv.index("--max-budget-usd") + 1], "0.05")
+            self.assertEqual(argv[argv.index("--output-format") + 1], "json")
+            self.assertIn("--no-session-persistence", argv)
+            self.assertEqual(rec["nonessential"], "1")
+            self.assertEqual(rec["token"], "tok-test")  # the inherited environment passes through, as in runner_tee.nested_env
+            self.assertTrue(rec["cfg_exists"])
+            self.assertFalse(Path(rec["cfg"]).exists())  # the fresh config dir is removed afterwards
 
     def test_probe_exit_code_follows_claude(self):
         with tempfile.TemporaryDirectory() as tmp:

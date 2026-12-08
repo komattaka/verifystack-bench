@@ -162,13 +162,17 @@ bash harness/sandbox_probe.sh        # CLAUDE_CODE_OAUTH_TOKEN は step 0 で ex
 
 確認すること(出力の `result text`、`permission_denials`、`filesystem check`):
 
-- 1 (ヒアドキュメント)、2 (`python3 -c` で `tempfile.mkdtemp()` に作成し `$TMPDIR` を表示)、4 (`git add` + `git commit`)、5 (ネストした `claude -p`、`OK` が返る) が成功する。`filesystem check` の `b.txt exists` が True、commits が 2。
+- 1 (ヒアドキュメント)、2 (`python3 probe_tmp.py`: `tempfile.mkdtemp()` に作成し `$TMPDIR` を表示)、4 (`git add` + `git commit`)、5 (`python3 probe_nested.py`: ネストした `claude -p`、`OK` が返る) が成功する。`filesystem check` の `b.txt exists` が True、commits が 2。
 - 3 (`curl https://example.com`) が失敗する(deny ルールで拒否、またはネットワーク規則で遮断)。
 - `permission_denials` が空、または `curl` だけ。それ以外が出たら進まず、出力を貼って相談する。
-- `total_cost_usd` が数値。
+- `total_cost_usd` が数値。ただしこれは外側の呼び出しだけの費用で、ネストした呼び出しの費用 (上限 USD 0.05) は含まれない。ネスト側の費用は `nested_result.txt` の `total_cost_usd` に出る。
 
-どれかが外れたら step 3 に進まない。特に 5 が失敗するときは、`result text` と stderr に出るエラー(認証、ネットワーク、設定ディレクトリへの書き込み)を貼る。
-5 は A2 のネストした検証器と同じ経路(`runner_tee.py` が新しい `CLAUDE_CONFIG_DIR` と `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` を渡す)の代わりになる。
+2 と 5 は、モデルが `;`、`$VAR`、`VAR=値` の接頭辞を付けると auto-allow から外れて通常の許可フローに回り拒否されるため、単純な `python3 <file>` だけで済むようにした(補助スクリプトは claude の起動前に一時リポジトリへ書き込む)。
+結果はモデルの報告に頼らず、スクリプトが書く `tmp_result.txt` と `nested_result.txt` を `filesystem check` の節に表示する。
+5 は A2 の実際の経路と同じで、Python の子プロセスが `harness/runner_tee.py` の `nested_env` (新しい `CLAUDE_CONFIG_DIR` と `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`、残りの環境は継承)で `claude -p` を起動する。この子プロセスには Seatbelt (ネットワークとファイルシステム)だけが効き、許可ルールは効かない。
+`nested_result.txt` の先頭が `env builder: harness.runner_tee.nested_env` であること(`LOCAL FALLBACK` でないこと)を確認する。
+
+どれかが外れたら step 3 に進まない。特に 5 が失敗するときは、`nested_result.txt` の stderr に出るエラー(認証、ネットワーク、設定ディレクトリへの書き込み)を貼る。
 
 ## 3. スモーク: 1 タスク x 1 アーム (A2) x 1 試行
 
