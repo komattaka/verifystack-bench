@@ -93,6 +93,27 @@ analysis, and the pilot has not started. In addition, the replay record now carr
 Code's denied tool calls: tool name plus the input cut to 300 characters; `[]` when none, `null` when the output
 could not be parsed), and it is reported per arm.
 
+## Amendment 3 (2026-12-08, before any pilot data; after the third smoke trial)
+
+Trials now run in Claude Code's built-in OS sandbox (macOS Seatbelt), identically for both arms, instead of relying on
+command allow-listing. Each arm's author command adds `--settings` with:
+`{"sandbox":{"enabled":true,"autoAllowBashIfSandboxed":true,"allowUnsandboxedCommands":false,"failIfUnavailable":true,
+"network":{"allowedDomains":["api.anthropic.com"]}},"permissions":{"deny":["Bash(rm -rf *)","Bash(curl *)","Bash(wget *)",
+"Bash(sudo *)","Bash(ssh *)","Bash(git push *)"]}}`. Sandboxed shell commands are auto-allowed, may not retry outside the
+sandbox, write only to the trial's working directory and the temp directory, and reach only the API host; the deny rules
+stay in force. The `--allowedTools` list of Amendment 2 is unchanged and stays as a fallback. `--permission-mode dontAsk`
+is unchanged. The two arms stay byte-identical except for `setup_cmd` and `BENCH_ARM`. `api.anthropic.com` is allowed
+only so that arm A2's nested verifier (`vs review --runner`, wrapped by `harness/runner_tee.py`) can reach the API;
+arm A0 gets the same setting for symmetry. The wrapper now starts the nested `claude` with a fresh
+`CLAUDE_CONFIG_DIR` (the author's own is write-protected by the sandbox) and
+`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`; credentials pass through unchanged.
+
+Reason: command allow-listing proved unworkable. In the third smoke trial (T1 x A2) a `python3 - <<'EOF' ... EOF`
+heredoc was still denied under `Bash(python3 *)` (a heredoc cannot be matched as a command prefix), and after that
+single denial the author stopped using Bash altogether, so the trial again measured the allow-list and not the
+treatment. All three smoke records are excluded from analysis, and the pilot has not started. `harness/sandbox_probe.sh`
+(one cheap model call, owner-run, `PILOT.md` step 2b) checks the sandbox behaviour before the next smoke trial.
+
 ## Metrics (per arm, per task)
 
 1. Hidden-test success rate.

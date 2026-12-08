@@ -20,6 +20,11 @@ per-review cap is the `--max-budget-usd` already in the command (else env `PER_R
 `claude --max-budget-usd` is checked between turns, so one call can overshoot its flag by a turn. Known limit: on a runner timeout the kit kills only this wrapper (SIGKILL), so the log line for
 that invocation is missing and the cost is counted as unknown through the run-directory cross-check.
 
+Sandbox: the author runs in Claude Code's OS sandbox, which write-protects the author's own `CLAUDE_CONFIG_DIR`. The
+nested verifier `claude` therefore gets a fresh `CLAUDE_CONFIG_DIR` from `tempfile.mkdtemp()` (removed afterwards) and
+`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`; the OAuth token and API key variables pass through. On a runner timeout the
+kit SIGKILLs this wrapper, so that temp dir is not removed (it holds only the nested config).
+
 Standard library only (Python 3.9+).
 """
 
@@ -27,10 +32,12 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
-from typing import List, Optional
+from typing import Dict, List, Mapping, Optional
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -40,6 +47,8 @@ from harness.verifier_usage import TEE_LOG_NAME, git_common_dir, parse_claude_re
 DEFAULT_CAP_USD = 0.5
 EXHAUSTED_REASON = "bench_verifier_budget_exhausted"
 BUDGET_FLAG = "--max-budget-usd"
+CONFIG_DIR_VAR = "CLAUDE_CONFIG_DIR"
+NONESSENTIAL_TRAFFIC_VAR = "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"
 
 
 def _positive(value: Optional[str], default: float) -> float:
@@ -90,6 +99,17 @@ def cap_command(command: List[str], per_review_cap: float, remaining: float) -> 
     return argv + [BUDGET_FLAG, f"{min(per_review_cap, remaining):.4f}"]
 
 
+def nested_env(base: Mapping[str, str], config_dir: str) -> Dict[str, str]:
+    """Environment of the nested verifier `claude`: a fresh `CLAUDE_CONFIG_DIR` (the author's own config dir is
+    write-protected by Claude Code's OS sandbox) and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` (so the sandbox's
+    network allow-list needs only the API host). Every other variable, `CLAUDE_CODE_OAUTH_TOKEN` and
+    `ANTHROPIC_API_KEY` included, passes through unchanged."""
+    env = dict(base)
+    env[CONFIG_DIR_VAR] = config_dir
+    env[NONESSENTIAL_TRAFFIC_VAR] = "1"
+    return env
+
+
 def _log(stdout: bytes, exit_code: Optional[int], skipped: Optional[str] = None) -> None:
     try:
         common = git_common_dir(Path.cwd())
@@ -127,13 +147,23 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 0
     if BUDGET_FLAG in command:
         command = cap_command(command, review_cap, remaining)
+    config_dir: Optional[str] = None
+    try:
+        config_dir = tempfile.mkdtemp(prefix="bench-verifier-claude-")  # under $TMPDIR, writable in the sandbox
+        env = nested_env(os.environ, config_dir)
+    except OSError as exc:  # fall back to the inherited environment; the nested claude may then fail, never silently
+        sys.stderr.write(f"runner_tee: no fresh {CONFIG_DIR_VAR} ({exc}); using the inherited environment\n")
+        env = dict(os.environ)
     try:
         proc = subprocess.run(command, input=data, stdin=None if data is not None else subprocess.DEVNULL,
-                              capture_output=True, check=False, env=dict(os.environ))
+                              capture_output=True, check=False, env=env)
     except OSError as exc:
         sys.stderr.write(f"runner_tee: cannot start {command[0]!r}: {exc}\n")
         _log(b"", 127)
         return 127
+    finally:
+        if config_dir is not None:
+            shutil.rmtree(config_dir, ignore_errors=True)
     _log(proc.stdout, proc.returncode)
     sys.stdout.buffer.write(proc.stdout)
     sys.stdout.buffer.flush()

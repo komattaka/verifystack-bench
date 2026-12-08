@@ -147,6 +147,29 @@ python3 "$VERIFYSTACK_DIR/scripts/run_replay.py" --arms harness/arms.pilot.local
     --out results/pilot/results.jsonl --dry-run | grep -E 'planned_records|"dry_run"'
 ```
 
+## 2b. サンドボックスプローブ (スモークの前に 1 回だけ)
+
+試行は Claude Code の OS サンドボックス (macOS では Seatbelt) の中で動く(`PREREGISTRATION.md` の Amendment 3)。
+コマンドの許可リスト方式は、スモーク 3 回目で `python3 - <<'EOF' ... EOF` のヒアドキュメントが拒否され、著者が Bash 自体を諦めたため捨てた。
+サンドボックス内で、ヒアドキュメント、一時ディレクトリ、`git commit`、ネストした `claude -p` が通り、`curl` が止まることを、モデル 1 回の呼び出しで先に確認する。
+`harness/sandbox_probe.sh` は最安のモデル `claude-haiku-5-5` を `--max-budget-usd 0.3` で 1 回だけ呼ぶ(想定費用 USD 0.05 から 0.3。`spend_check` の対象外なので、この費用は USD 50 の枠に別途足して考える)。
+アームと同じ `--settings`(`harness/arms.pilot.json` から読む)、`--permission-mode dontAsk`、空の HOME と `CLAUDE_CONFIG_DIR` で動く。
+`--allowedTools` に Bash のパターンは意図的に入れていない。Bash が通れば `autoAllowBashIfSandboxed` が `dontAsk` 下でも効いている証拠になる。
+
+```bash
+bash harness/sandbox_probe.sh        # CLAUDE_CODE_OAUTH_TOKEN は step 0 で export 済みであること
+```
+
+確認すること(出力の `result text`、`permission_denials`、`filesystem check`):
+
+- 1 (ヒアドキュメント)、2 (`python3 -c` で `tempfile.mkdtemp()` に作成し `$TMPDIR` を表示)、4 (`git add` + `git commit`)、5 (ネストした `claude -p`、`OK` が返る) が成功する。`filesystem check` の `b.txt exists` が True、commits が 2。
+- 3 (`curl https://example.com`) が失敗する(deny ルールで拒否、またはネットワーク規則で遮断)。
+- `permission_denials` が空、または `curl` だけ。それ以外が出たら進まず、出力を貼って相談する。
+- `total_cost_usd` が数値。
+
+どれかが外れたら step 3 に進まない。特に 5 が失敗するときは、`result text` と stderr に出るエラー(認証、ネットワーク、設定ディレクトリへの書き込み)を貼る。
+5 は A2 のネストした検証器と同じ経路(`runner_tee.py` が新しい `CLAUDE_CONFIG_DIR` と `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` を渡す)の代わりになる。
+
 ## 3. スモーク: 1 タスク x 1 アーム (A2) x 1 試行
 
 A2 は A0 の上位集合(セットアップコミット、フック、ネストした検証器、スナップショット、費用の記録)なので、これ 1 本で配線全体を確認できる。
@@ -186,7 +209,7 @@ spend_check
 ```
 
 - `void` が false、`void_reason` が null、`timed_out` が false。
-- `permission_denials` が空リスト `[]`(`null` は出力を解釈できなかったことを示す)。空でなければ、拒否されたコマンドで著者の作業が途中で止まった可能性がある。ここで止まり、内容を貼って相談する。
+- `permission_denials` が空リスト `[]`(`null` は出力を解釈できなかったことを示す)。空でなければ、拒否されたコマンド(サンドボックスの deny ルールか、サンドボックスが拒否した操作)で著者の作業が途中で止まった可能性がある。ここで止まり、内容を貼って相談する。
 - `usage.total_cost_usd` が数値(null なら OAuth 認証では費用が報告されておらず、USD の上限 `--max-budget-usd` と `spend_check` が効かない。ここで止まり、トークン数ベースの上限へ切り替える必要がある)。
 - `grader.exit` が 0 か 1 で、グレーダー自体のエラーではない(スモークで成功しなくてもよい)。
 - `raw.json` と `verifier_usage.json` がある。`verifier_usage.json` は `cost_complete: true`。`invocations` が 0 なら著者が検証器を使っていない(許容。ただしその旨を後で報告する)。

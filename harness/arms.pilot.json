@@ -1,7 +1,7 @@
 [
   {
     "name": "A0",
-    "agent_cmd": "claude -p --output-format json --model {{MODEL_AUTHOR}} --effort {{EFFORT_AUTHOR}} --permission-mode dontAsk --allowedTools \"Read,Edit,Write,Grep,Glob,Bash(python3 *),Bash(python *),Bash(pytest *),Bash(git *),Bash(ls *),Bash(cat *),Bash(head *),Bash(tail *),Bash(wc *),Bash(grep *),Bash(find *),Bash(diff *),Bash(mkdir *),Bash(touch *),Bash(cp *),Bash(mv *),Bash(sed *),Bash(echo *),Bash(cd *)\" --no-session-persistence --max-budget-usd {{AUTHOR_MAX_USD}}",
+    "agent_cmd": "claude -p --output-format json --model {{MODEL_AUTHOR}} --effort {{EFFORT_AUTHOR}} --permission-mode dontAsk --allowedTools \"Read,Edit,Write,Grep,Glob,Bash(python3 *),Bash(python *),Bash(pytest *),Bash(git *),Bash(ls *),Bash(cat *),Bash(head *),Bash(tail *),Bash(wc *),Bash(grep *),Bash(find *),Bash(diff *),Bash(mkdir *),Bash(touch *),Bash(cp *),Bash(mv *),Bash(sed *),Bash(echo *),Bash(cd *)\" --settings '{\"sandbox\":{\"enabled\":true,\"autoAllowBashIfSandboxed\":true,\"allowUnsandboxedCommands\":false,\"failIfUnavailable\":true,\"network\":{\"allowedDomains\":[\"api.anthropic.com\"]}},\"permissions\":{\"deny\":[\"Bash(rm -rf *)\",\"Bash(curl *)\",\"Bash(wget *)\",\"Bash(sudo *)\",\"Bash(ssh *)\",\"Bash(git push *)\"]}}' --no-session-persistence --max-budget-usd {{AUTHOR_MAX_USD}}",
     "env": {
       "BENCH_ARM": "A0"
     },
@@ -14,7 +14,7 @@
   },
   {
     "name": "A2",
-    "agent_cmd": "claude -p --output-format json --model {{MODEL_AUTHOR}} --effort {{EFFORT_AUTHOR}} --permission-mode dontAsk --allowedTools \"Read,Edit,Write,Grep,Glob,Bash(python3 *),Bash(python *),Bash(pytest *),Bash(git *),Bash(ls *),Bash(cat *),Bash(head *),Bash(tail *),Bash(wc *),Bash(grep *),Bash(find *),Bash(diff *),Bash(mkdir *),Bash(touch *),Bash(cp *),Bash(mv *),Bash(sed *),Bash(echo *),Bash(cd *)\" --no-session-persistence --max-budget-usd {{AUTHOR_MAX_USD}}",
+    "agent_cmd": "claude -p --output-format json --model {{MODEL_AUTHOR}} --effort {{EFFORT_AUTHOR}} --permission-mode dontAsk --allowedTools \"Read,Edit,Write,Grep,Glob,Bash(python3 *),Bash(python *),Bash(pytest *),Bash(git *),Bash(ls *),Bash(cat *),Bash(head *),Bash(tail *),Bash(wc *),Bash(grep *),Bash(find *),Bash(diff *),Bash(mkdir *),Bash(touch *),Bash(cp *),Bash(mv *),Bash(sed *),Bash(echo *),Bash(cd *)\" --settings '{\"sandbox\":{\"enabled\":true,\"autoAllowBashIfSandboxed\":true,\"allowUnsandboxedCommands\":false,\"failIfUnavailable\":true,\"network\":{\"allowedDomains\":[\"api.anthropic.com\"]}},\"permissions\":{\"deny\":[\"Bash(rm -rf *)\",\"Bash(curl *)\",\"Bash(wget *)\",\"Bash(sudo *)\",\"Bash(ssh *)\",\"Bash(git push *)\"]}}' --no-session-persistence --max-budget-usd {{AUTHOR_MAX_USD}}",
     "setup_cmd": "python3 {{BENCH_DIR}}/harness/setup_verifystack.py . --verifystack-dir {{VERIFYSTACK_DIR}} --per-review-cap-usd {{PER_REVIEW_CAP_USD}} --per-trial-verifier-cap-usd {{PER_TRIAL_VERIFIER_CAP_USD}}",
     "env": {
       "BENCH_ARM": "A2"
