@@ -137,6 +137,7 @@ class ArmIsolationTest(unittest.TestCase):
         self.assertIn("+# agent edit", raw2["diff"])
         self.assertNotIn(".verifystack", raw2["diff"])
         self.assertEqual((raw0["commit_count"], raw2["commit_count"]), (0, 0))
+        self.assertEqual((raw0["delivered"], raw2["delivered"]), (False, False))
 
     def test_the_kit_paths_are_also_excluded_when_the_ref_is_missing(self):
         # defence in depth: against the bare base the kit files appear but the exclusion globs remove them

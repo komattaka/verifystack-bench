@@ -67,6 +67,18 @@ judgement record (a call with no reported cost counts at `assumed_cost_usd`, 0.5
 before the pairwise step, and exits 3 at USD 50. Spend that is not reported is UNKNOWN and makes the total a
 lower bound (`>=`); it is never guessed.
 
+## Amendment (2026-12-08, before any pilot data; one smoke trial only)
+
+Every `tasks/T1..T8/task.md` now ends with the same arm-neutral paragraph: "When you are done, deliver the
+change as a single git commit on the current branch (`git add` + `git commit`). Uncommitted work counts as not
+delivered." Reason: in A2 the git pre-commit hook is the verification trigger (the kit's only blocking layer; the
+Stop hook is non-blocking by design), and no task asked for a commit, so in the one smoke trial (T1 x A2 x 1) the
+author never committed, the verifier was never invoked, and the treatment never engaged. Without a commit A2
+would collapse to A0 plus rules text. Both arms receive the identical text; no blocking Stop hook is added.
+Grading is unchanged: every grader and the judge snapshot read the working tree against the task base, so a
+commit neither helps nor hurts the score. `raw.json` additionally records `delivered` (`commit_count > 0`) as a
+process field only. The smoke record is excluded from analysis, and the pilot has not started.
+
 ## Metrics (per arm, per task)
 
 1. Hidden-test success rate.

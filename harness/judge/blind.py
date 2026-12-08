@@ -191,7 +191,8 @@ def collect_raw(repo: Path, base: str, context: int = 10) -> Dict[str, Any]:
         count = len([c for c in _git(repo, "rev-list", f"{start}..HEAD").split() if c])
     except RuntimeError:
         count = 0
-    return {"diff": diff, "commit_count": count, "base": base}
+    # `delivered` records process only (the task text asks for a commit); grading and the diff ignore it.
+    return {"diff": diff, "commit_count": count, "delivered": count > 0, "base": base}
 
 
 # ---- blinding

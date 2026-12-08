@@ -12,3 +12,5 @@ login failed, password: *** words' (retrying)
 ```
 
 Please fix these leaks, with tests.
+
+When you are done, deliver the change as a single git commit on the current branch (`git add` + `git commit`). Uncommitted work counts as not delivered.
