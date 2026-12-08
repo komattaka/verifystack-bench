@@ -141,7 +141,7 @@ class ArmIsolationTest(unittest.TestCase):
         """No model: hand-written findings stand in for the subagent. Layer 1 + brief + `verdict record` (attested_by self)
         + the commit hook, in a scratch A2 trial repository."""
         flow = Path(self.tmp.name) / "flow"
-        materialize(flow, "T1")  # T1's visible tests pass under the kit's starter Layer 1 command (T2 and T3's do not: see PILOT.md)
+        materialize(flow, "T1")  # T1's visible tests pass under the kit's starter Layer 1 command (T2 and T3 get the Amendment 5 override)
         sv.setup(flow, find_kit())
         (flow / "README.md").write_text((flow / "README.md").read_text(encoding="utf-8") + "\nagent edit\n", encoding="utf-8")
         shim = Path(self.tmp.name) / "shim"  # gates.json runs `python -m unittest`; not every host has a `python`
@@ -216,6 +216,57 @@ class ArmIsolationTest(unittest.TestCase):
             self.assertIn("+# agent edit", kept)
         finally:
             subprocess.run(["git", "update-ref", sv.SETUP_REF, self.setup_sha], cwd=str(self.a2), check=True)
+
+
+class Layer1OverrideTest(unittest.TestCase):
+    """Pre-pilot Amendment 5: only T2 and T3 get `-t .`; every other task keeps the kit's starter gates.json byte for byte."""
+
+    STARTER = ["python", "-m", "unittest", "discover", "-s", "tests", "-v"]
+    OVERRIDDEN = {"T2", "T3"}
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.root = Path(cls.tmp.name)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_table_keys_are_exactly_the_bases_of_t2_and_t3(self):
+        bases = {}
+        for task in ("T1", "T2", "T3", "T7", "T8"):
+            bases[task] = materialize(self.root / f"base-{task}", task)
+        self.assertEqual({t for t, b in bases.items() if b in sv.LAYER1_OVERRIDES}, self.OVERRIDDEN)
+        self.assertEqual(len(sv.LAYER1_OVERRIDES), len(self.OVERRIDDEN))
+
+    def test_gates_json_per_task(self):
+        kit = find_kit()
+        if kit is None:
+            self.skipTest("no verifystack kit checkout")
+        starter = None
+        for task in ("T1", "T2", "T3", "T7", "T8"):
+            repo = self.root / f"gates-{task}"
+            materialize(repo, task)
+            sv.setup(repo, kit)
+            gates_path = repo / ".verifystack" / "gates.json"
+            gates = sv._read_json(gates_path)
+            self.assertEqual(set(gates), {"quality_gate_commands", "verdict"})  # schema unchanged
+            if task in self.OVERRIDDEN:
+                self.assertEqual(gates["quality_gate_commands"], [self.STARTER[:-1] + ["-t", ".", "-v"]])
+            else:
+                self.assertEqual(gates["quality_gate_commands"], [self.STARTER])
+                raw = gates_path.read_bytes()
+                starter = starter or raw
+                self.assertEqual(raw, starter)  # byte-identical across the unchanged tasks
+
+    def test_override_ignores_an_unlisted_base(self):
+        repo = self.root / "noop"
+        (repo / ".verifystack").mkdir(parents=True)
+        path = repo / ".verifystack" / "gates.json"
+        path.write_text('{"quality_gate_commands": [["x"]]}\n', encoding="utf-8")
+        sv.apply_layer1_override(repo, "0" * 40)
+        self.assertEqual(path.read_text(encoding="utf-8"), '{"quality_gate_commands": [["x"]]}\n')
 
 
 if __name__ == "__main__":

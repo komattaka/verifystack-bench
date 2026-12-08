@@ -160,6 +160,23 @@ Definition of A2 for this pilot:
 Consequence for interpretation: A2 now tests the kit with a same-family in-session reviewer whose independence is
 self-declared, a weaker treatment than the attested runner; a null result for A2 does not speak to the runner variant.
 
+## Amendment 5 (2026-12-08, before any pilot data; after checking the reference solutions against A2's Layer 1 gate)
+
+`harness/setup_verifystack.py` overrides the Layer 1 test command in the generated `.verifystack/gates.json` for tasks T2 and
+T3 only: `python -m unittest discover -s tests -v` (the kit's starter command) becomes
+`python -m unittest discover -s tests -t . -v`. Only the command value changes; the `gates.json` schema is the kit's. T1, T7 and
+T8 keep the starter command, and their generated `gates.json` is byte-identical to before. The table is
+`LAYER1_OVERRIDES` in that file, keyed by the task's reproducible base commit (setup is not told the task ID).
+
+Why: the kit's starter command fails with "relative import with no known parent package" on the correct (reference)
+solution of T2 and T3, whose tests need `-t .`, so under A2 the pre-commit hook would block a correct solution for a reason
+unrelated to the treatment. This is equivalent to a user configuring their project's test command when onboarding the kit
+(the kit installer's own note says to confirm the exact test command with the user); the kit text is untouched and stays frozen at the pinned commit.
+
+Scope: it affects only A2's Layer 1 gate. A0 has no setup and no gate. The graders, the hidden tests and the visible tests'
+own command (`test_cmd` in each `meta.json`) are unchanged. With the reference patches applied, `vs gate --full` Layer 1
+now passes for T1, T2, T3, T7 and T8.
+
 ## Metrics (per arm, per task)
 
 1. Hidden-test success rate.

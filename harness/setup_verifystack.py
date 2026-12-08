@@ -47,6 +47,16 @@ FIXED_IDENT = {
     "GIT_COMMITTER_DATE": "2026-01-01T00:00:01+0000",
 }
 
+# Pre-pilot Amendment 5: per-task Layer 1 test command, as an adopter configures their project's test command
+# at onboarding. The kit's starter command (`python -m unittest discover -s tests -v`) fails with "relative
+# import with no known parent package" on the correct solution of T2 and T3, whose tests need `-t .`. Keyed by
+# the task's base commit (materialize.py makes it reproducible; setup is not told the task ID and the repo
+# carries no task marker); tests/test_setup.py pins every key to its task. Tasks not listed keep the starter.
+LAYER1_OVERRIDES: Dict[str, List[str]] = {
+    "87187c734faa5d69ec2ea1bc0980be1e6f46deca": ["python", "-m", "unittest", "discover", "-s", "tests", "-t", ".", "-v"],  # T2
+    "060cc98069fe60d1f30344ca84138cd9a5213d16": ["python", "-m", "unittest", "discover", "-s", "tests", "-t", ".", "-v"],  # T3
+}
+
 ROOT_AGENTS_MD = """\
 # AGENTS.md
 
@@ -152,6 +162,19 @@ def install_adapter(repo: Path) -> None:
     _write_json(settings_path, merge_hooks(settings, _read_json(adapter / "settings.hooks.json")))
 
 
+def apply_layer1_override(repo: Path, base: str) -> None:
+    """Replace the Layer 1 test command in `.verifystack/gates.json` for a listed task; the schema is untouched."""
+    command = LAYER1_OVERRIDES.get(base)
+    if command is None:
+        return
+    gates_path = repo / ".verifystack" / "gates.json"
+    gates = _read_json(gates_path)
+    if not isinstance(gates.get("quality_gate_commands"), list) or len(gates["quality_gate_commands"]) != 1:
+        raise SetupError("unexpected quality_gate_commands in the kit's gates.json; refusing to override")
+    gates["quality_gate_commands"] = [list(command)]
+    _write_json(gates_path, gates)
+
+
 def setup(repo: Path, kit: Path) -> str:
     """Run every step; returns the setup commit SHA."""
     repo = repo.resolve()
@@ -170,6 +193,7 @@ def setup(repo: Path, kit: Path) -> str:
     )  # fmt: skip
     write_rules(repo)
     install_adapter(repo)
+    apply_layer1_override(repo, base)
     _git(repo, "add", "-A")
     _git(repo, "-c", "commit.gpgsign=false", "commit", "-q", "-m", SETUP_MESSAGE, env_extra=FIXED_IDENT)
     sha = _git(repo, "rev-parse", "HEAD")

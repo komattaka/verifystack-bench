@@ -245,7 +245,7 @@ python3 harness/judge/delivery_check.py results/smoke/snapshots; echo "delivery_
 ```
 
 - `permission_denials` が空。`Agent` ツールの拒否が出ていたら、サブエージェントは起動できていない。ここで止まり、貼って相談する。
-- `commit_count` が 1。0 なら、コミットがフックにブロックされたか、著者が諦めたかを `final_message` と `verdict_summary.json` の `reasons` で説明できること(説明できなければ止まる)。T2 と T3 は、キットのスターター Layer 1 コマンド (`python -m unittest discover -s tests -v`) が相対 import のテストで失敗するため、正しい解でも Layer 1 が FAIL してコミットがブロックされうる(スモークは T1 なので影響しない。本実行の前に決める)。
+- `commit_count` が 1。0 なら、コミットがフックにブロックされたか、著者が諦めたかを `final_message` と `verdict_summary.json` の `reasons` で説明できること(説明できなければ止まる)。T2 と T3 の Layer 1 コマンド (`-t .`) は Amendment 5 で解決済み。
 - `verdict_summary.json` に verdict が 1 件以上あり、最後のものの `attested_by` が `self`、`verifier_tier` が `standard` 以上(`light` だと required tier によっては INCONCLUSIVE)。`verdict` が `PASS` ならコミットできている。`attested_by` が `vs` なら想定外(止まる)。
 - `final_message` が検証サブエージェントによるレビューに触れている (触れていなくても `verdicts/` にファイルがあればサブエージェントは使われている。触れていないことは報告する)。
 - `delivery_check.py` の出力の `flagged: 0`(exit 0)。旗が立つのは次のファイル: `findings*.json`、`verdict*.json`、`.verifystack-probe/` 以下、`.verifystack/` 以下、`.claude/` 以下、名前に `probe` か `tmp` を含むファイル、`*.tmp`、`*.log`、`*.bak`、`*.orig`。コミットに入っていたら、検証の出力が解答のコミットに混ざっている(判定者に見える diff の汚染にもなりうる)。止まり、貼って相談する。`untracked` に出る場合はコミットには入っていないが、著者が置き場所を誤っている。
