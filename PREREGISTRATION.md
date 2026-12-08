@@ -11,7 +11,7 @@ commit recorded below wins until this file is frozen.
 |---|---|
 | A0 | Vanilla, top model, task prompt only |
 | A1 | A0 plus a "review your own work before reporting" prompt, nothing else |
-| A2 | verifystack full, same top model: kit installer (tier full), root `AGENTS.md` + `CLAUDE.md` import, `verdict.runner`, verifier agent, Stop hook, git pre-commit/pre-push hooks, installed by `harness/setup_verifystack.py` as one setup commit before the agent starts |
+| A2 | verifystack full, same top model: kit installer (tier full), root `AGENTS.md` + `CLAUDE.md` import, verifier agent, Stop hook, git pre-commit/pre-push hooks, installed by `harness/setup_verifystack.py` as one setup commit before the agent starts. No `verdict.runner`: the verifier is the in-session subagent (Amendment 4) |
 | A3 | A2 plus cheap implementer and consequence-based tier routing |
 
 Common rules: per-trial fresh config directory and `HOME`; same task text, limits and
@@ -113,6 +113,52 @@ heredoc was still denied under `Bash(python3 *)` (a heredoc cannot be matched as
 single denial the author stopped using Bash altogether, so the trial again measured the allow-list and not the
 treatment. All three smoke records are excluded from analysis, and the pilot has not started. `harness/sandbox_probe.sh`
 (one cheap model call, owner-run, `PILOT.md` step 2b) checks the sandbox behaviour before the next smoke trial.
+
+## Amendment 4 (2026-12-08, before any pilot data; after the sandbox probe)
+
+Arm A2's verifier is Claude Code's native in-session subagent, not `vs review --runner`. Reason: Claude Code 2.1.311 does
+not pass its own login token (`CLAUDE_CODE_OAUTH_TOKEN`) into the Bash tool environment (the probe showed this with
+names-only visibility; `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` was unset). Under env-token auth with an empty `HOME`, the nested
+`vs review --runner` -> `harness/runner_tee.py` -> `claude -p` verifier therefore cannot authenticate, with or without the
+sandbox. Passing the token to the nested process through a file or an alias variable would circumvent a deliberate
+protection and is rejected.
+
+Definition of A2 for this pilot:
+
+- **Verifier.** The author runs the kit's own non-runner flow (`.verifystack/skills/verify/SKILL.md`, steps 1 to 4): stage,
+  `vs gate --full`, `vs review --prepare`, start the `verifystack-verifier` subagent with the Agent tool on the brief only,
+  save its findings JSON, `vs verdict record` (then `vs verdict check`); the pre-commit hook accepts the commit on a valid
+  PASS. Every verdict is `attested_by: self`; the kit warns "independence is self-declared". No `verdict.runner` is
+  installed, and `harness/runner_tee.py` is not wired in (the file and `PER_REVIEW_CAP_USD` / `PER_TRIAL_VERIFIER_CAP_USD`
+  are retired for the pilot; they stay in the repository for a later experiment). The root `AGENTS.md` that
+  `setup_verifystack.py` writes (bench-written, not kit text) says to use this flow and that `--runner` does not apply,
+  because the kit's own hints (`vs status`, the hooks, "Preferred" in the `verify` skill) still point to `--runner`.
+- **Subagent definition.** `.claude/agents/verifystack-verifier.md` as shipped by the kit at the pinned commit below:
+  `model: sonnet`, `effort: medium`, `tools: Read, Grep, Glob, Bash`. The model setting is the alias `sonnet` (not absent,
+  not `inherit`): it resolves in Claude Code 2.1.311 to the current Sonnet model, the same family as the author
+  (`claude-sonnet-5-5`); the resolved model id is not pinned by the kit and is read from the smoke record when available.
+  Its tier in the kit's `claude-code` profile is `standard`.
+- **Tier consequence.** The starter `gates.json` sets no `verdict.high_risk_paths`, so the required tier is `light` or
+  `standard` for every pilot task and a self-attested PASS is reachable. A `high` required tier would give INCONCLUSIVE
+  ("needs attested_by vs", rule D5); the pilot tasks never reach it, but the external-runner variant (`attested_by: vs`)
+  is deferred to a later experiment with API-key or keychain auth.
+- **Kit pin.** The verifystack kit used by the pilot is commit `0ed3533034eb493bf54a68cd44b1da1f391733e2`
+  (`komattaka/verifystack`, `main`). Kit text (prompts, playbooks, skills, principles, templates, `AGENTS.md`, the subagent
+  definition) is frozen from that commit on: it is not edited for the duration of the experiment.
+- **Tools and sandbox.** Both arms' `--allowedTools` gains `Agent` (the subagent tool of Claude Code 2.1.311), identically
+  in A0 and A2 (A0 has no subagent definition, so it is symmetric). The sandbox settings of Amendment 3 stay, with
+  `api.anthropic.com` removed from `allowedDomains` (it was only for the nested verifier): the allow-list is empty and
+  Bash has no outbound network. The two arms stay byte-identical except for `setup_cmd` and `BENCH_ARM`.
+- **Cost.** The subagent's tokens fall inside the author session, so `usage.total_cost_usd` of an A2 trial includes the
+  verifier, and `--max-budget-usd` (`AUTHOR_MAX_USD` 0.75) caps author and verifier together. `verifier_usage.json` is
+  expected to show 0 invocations. The nested-verifier budget lines above (planned 7.50) no longer apply, which only lowers
+  the planned total. The A0 vs A2 cost comparison stays total against total; A2's "author" column is author plus verifier.
+- **Reporting.** Results must state the attestation mode: the score output carries a verdict attestation table
+  (`attested_by`, verdict per trial, from the unblinded `verdicts/` copies in each snapshot), and any claim about A2 is
+  about the in-session self-attested variant only.
+
+Consequence for interpretation: A2 now tests the kit with a same-family in-session reviewer whose independence is
+self-declared, a weaker treatment than the attested runner; a null result for A2 does not speak to the runner variant.
 
 ## Metrics (per arm, per task)
 

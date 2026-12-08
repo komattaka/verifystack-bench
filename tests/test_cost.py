@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from harness import runner_tee, setup_verifystack as sv, verifier_usage as vu
+from harness import runner_tee, verifier_usage as vu
 from harness.judge import cost, score, snapshot
 from harness.judge.calibration.build_pairs import make_repo, write_files
 from harness.judge.common import BENCH_ROOT, write_jsonl
@@ -201,44 +201,6 @@ class TripCapTest(unittest.TestCase):
             self.assertEqual(calls[1][calls[1].index("--max-budget-usd") + 1], "0.0500")
         self.assertEqual(runner_tee._positive(None, 0.5), 0.5)
         self.assertEqual(runner_tee._positive("-1", 0.5), 0.5)
-
-    def test_setup_bakes_the_trial_cap_into_the_runner(self):
-        runner = {"tool": "claude-code", "argv": ["claude", "-p"], "extract": "claude-json"}
-        argv = sv.bound_runner(runner, "0.5", per_trial_cap_usd="0.4")["argv"]
-        self.assertEqual(argv[2:5], ["--per-trial-cap-usd", "0.4", "--"])
-        arms = json.loads((BENCH_ROOT / "harness" / "arms.pilot.json").read_text())
-        a2 = next(a for a in arms if a["name"] == "A2")
-        self.assertIn("--per-trial-verifier-cap-usd {{PER_TRIAL_VERIFIER_CAP_USD}}", a2["setup_cmd"])
-        example = json.loads((BENCH_ROOT / "harness" / "pilot.local.example.json").read_text())
-        self.assertEqual(example["PER_TRIAL_VERIFIER_CAP_USD"], "0.5")
-
-
-class BoundRunnerTest(unittest.TestCase):
-    RUNNER = {"tool": "claude-code", "argv": ["claude", "-p", "--model", "{model}", "--no-session-persistence"], "extract": "claude-json"}
-
-    def test_cap_and_tee_added(self):
-        out = sv.bound_runner(self.RUNNER, "0.5")
-        argv = out["argv"]
-        self.assertEqual(argv[1], str(sv.TEE_SCRIPT))
-        self.assertEqual(argv[2:4], ["--", "claude"])
-        self.assertEqual(argv[-2:], ["--max-budget-usd", "0.5"])
-        self.assertEqual(self.RUNNER["argv"][0], "claude")  # input is not mutated
-
-    def test_existing_cap_is_replaced(self):
-        runner = dict(self.RUNNER, argv=self.RUNNER["argv"] + ["--max-budget-usd", "9"])
-        argv = sv.bound_runner(runner, "0.5")["argv"]
-        self.assertEqual(argv.count("--max-budget-usd"), 1)
-        self.assertEqual(argv[-1], "0.5")
-
-    def test_unknown_runner_is_refused(self):
-        with self.assertRaises(sv.SetupError):
-            sv.bound_runner({"argv": ["codex", "exec"]}, "0.5")
-
-    def test_arms_template_passes_the_cap_placeholder(self):
-        arms = json.loads((BENCH_ROOT / "harness" / "arms.pilot.json").read_text())
-        a2 = next(a for a in arms if a["name"] == "A2")
-        self.assertIn("--per-review-cap-usd {{PER_REVIEW_CAP_USD}}", a2["setup_cmd"])
-        self.assertIn("PER_REVIEW_CAP_USD", json.loads((BENCH_ROOT / "harness" / "pilot.local.example.json").read_text()))
 
 
 class CostSummaryTest(unittest.TestCase):

@@ -16,7 +16,12 @@ saved and the reason is reported on stderr.
 It writes `<BENCH_SNAPSHOT_DIR>/<task>/<arm>/<trial>/raw.json` (unblinded diff and commit count; it can
 name the arm, so keep it out of anything the judge or an author can read) and, next to it,
 `verifier_usage.json`: the cost of nested `vs review --runner` verifier runs (count, summed cost and tokens, null
-where not reported, `cost_complete`; see `harness/verifier_usage.py`). It then executes the rest of the
+where not reported, `cost_complete`; see `harness/verifier_usage.py`). Since pre-pilot Amendment 4 arm A2 has no
+nested runner (its verifier is the in-session subagent, whose cost is inside the author's `usage`), so this file
+is expected to show 0 invocations. Also next to `raw.json`: `delivered_files.json` (the files of the delivered commit and the
+untracked files left; checked by `harness/judge/delivery_check.py`), `verdicts/*.json` (copies of the trial's
+`.verifystack/verdicts/`) and `verdict_summary.json` (verdict, `attested_by`, tiers per verdict; see
+`harness/judge/attestation.py`). All of it is unblinded raw data: `blind.py` reads only `raw.json`. It then executes the rest of the
 command line and passes its exit code, stdout and stderr through unchanged. A snapshot failure never
 changes the grading result: it is reported on stderr and `blind.py` later skips that trial as
 `missing_snapshot`. This wrapper prints nothing on stdout.
@@ -38,6 +43,7 @@ if __package__ in (None, ""):
 
 from harness.judge.blind import collect_raw  # noqa: E402
 from harness import verifier_usage  # noqa: E402
+from harness.judge import attestation  # noqa: E402
 
 _SAFE = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-")
 
@@ -46,6 +52,22 @@ def _component(value: str, what: str) -> str:
     if not value or value in (".", "..") or not set(value) <= _SAFE:
         raise ValueError(f"unsafe {what} for a snapshot path: {value!r}")
     return value
+
+
+def delivered_files(repo: Path, raw: dict) -> dict:
+    """Files of the delivered commit (`git show --name-only --format= HEAD`, only when the agent committed) and the
+    untracked, not-ignored files left in the tree. See `harness/judge/delivery_check.py`."""
+    head: List[str] = []
+    if raw.get("commit_count"):
+        head = [x for x in _git_lines(repo, "show", "--name-only", "--format=", "HEAD")]
+    return {"head_commit_files": head, "untracked_files": _git_lines(repo, "ls-files", "--others", "--exclude-standard")}
+
+
+def _git_lines(repo: Path, *args: str) -> List[str]:
+    res = subprocess.run(["git", "-c", "core.quotepath=off", *args], cwd=str(repo), capture_output=True, text=True, check=False)
+    if res.returncode != 0:
+        raise RuntimeError(f"git {' '.join(args)} failed: {res.stderr.strip()}")
+    return [line for line in res.stdout.splitlines() if line]
 
 
 def write_snapshot(env: "os._Environ[str]") -> Path:
@@ -67,6 +89,9 @@ def write_snapshot(env: "os._Environ[str]") -> Path:
     (dest / "raw.json").write_text(json.dumps(raw, indent=2, sort_keys=True, ensure_ascii=False) + "\n", encoding="utf-8")
     usage = verifier_usage.collect(Path(env["VERIFYSTACK_TRIAL_WORKTREE"]))
     (dest / "verifier_usage.json").write_text(json.dumps(usage, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    attestation.collect(Path(env["VERIFYSTACK_TRIAL_WORKTREE"]), dest)
+    delivered = delivered_files(Path(env["VERIFYSTACK_TRIAL_WORKTREE"]), raw)
+    (dest / "delivered_files.json").write_text(json.dumps(delivered, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return dest
 
 

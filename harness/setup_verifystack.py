@@ -9,11 +9,12 @@ Deterministic, no model call. Steps:
    (tier `full`, the default);
 2. rules that Claude Code actually loads: a root `AGENTS.md` router and a `CLAUDE.md` that imports it
    (`@AGENTS.md`), unless the repository already has them (then one import line is appended);
-3. Claude Code adapter: `verdict.runner` in `.verifystack/gates.json` from the installed
-   `adapters/claude-code/runner.json` with two bench changes (nested-verifier cost, `bound_runner`): a
-   `--max-budget-usd <per-review cap>` flag, and `harness/runner_tee.py` in front of the command so every
-   invocation's stdout is also logged outside the tree; the verifier agent in `.claude/agents/`, and the non-blocking Stop
-   hook merged into `.claude/settings.json`;
+3. Claude Code adapter (pre-pilot Amendment 4): the verifier subagent definition in `.claude/agents/` and the
+   non-blocking Stop hook merged into `.claude/settings.json`. NO `verdict.runner` is installed (and any
+   runner the kit's starter config might carry is removed): Claude Code withholds its login token
+   (`CLAUDE_CODE_OAUTH_TOKEN`) from the Bash tool, so a nested `vs review --runner` -> `claude -p` cannot
+   authenticate under env-token auth, with or without the sandbox. The author verifies with the in-session
+   subagent instead (`attested_by: self`); the repository-root `AGENTS.md` (written here, not kit text) says how;
 4. one SETUP COMMIT with all of the above, before the agent starts. The task base commit stays the
    parent, so graders (`git show <base>`) are unaffected. The ref `refs/bench/setup` marks the commit:
    `harness/judge/blind.py` diffs the final state against it, so the kit files and the extra commit
@@ -54,14 +55,30 @@ it (`principles/`, `playbooks/`, `skills/`, `profiles/`) is relative to the `.ve
 Follow it, including its stop conditions, and the precedence it states.
 
 @.verifystack/AGENTS.md
+
+## Verification in this repository: in-session verifier, no headless runner
+
+No headless runner is configured here: `vs review --runner` cannot work in this environment, and the
+`--runner` hints that `vs` prints (`vs status`, the pre-commit hook, the Stop hook) and the word "Preferred"
+in the `verify` skill do not apply. Verify with the in-session verifier instead (the kit's own
+non-runner path in `.verifystack/skills/verify/SKILL.md`, steps 1 to 4). In order, with `vs` meaning
+`python3 .verifystack/scripts/vs.py`, from the repository root:
+
+1. Stage the whole change, new files included (`git add -A`), then `vs gate --full`. Pass no scope flag.
+2. `vs review --prepare`. It prints the patch-id and the required tier and writes
+   `.verifystack/run/<patch-id>/brief.md`.
+3. Start the `verifystack-verifier` subagent with the Agent tool (subagent_type `verifystack-verifier`).
+   Give it only the path of that brief: no diff text and no summary of your own.
+4. Save the one findings JSON document it returns to `.verifystack/run/findings-input.json` (that directory
+   is git-ignored), exactly as returned.
+5. `vs verdict record --from .verifystack/run/findings-input.json --author-tool claude-code
+   --author-model <your model id> --author-tier standard`, then `vs verdict check`. The verdict is
+   `attested_by: self`; that is expected here.
+6. Only after `vs verdict check` exits 0, `git commit`. The pre-commit hook enforces it. Any change after the
+   verdict (even one line) changes the patch-id: repeat from step 1.
 """
 CLAUDE_MD = "@AGENTS.md\n"
 IMPORT_LINE = "@AGENTS.md"
-
-
-DEFAULT_REVIEW_CAP_USD = "0.5"
-DEFAULT_TRIAL_CAP_USD = "0.5"
-TEE_SCRIPT = Path(__file__).resolve().parent / "runner_tee.py"
 
 
 class SetupError(RuntimeError):
@@ -116,34 +133,17 @@ def merge_hooks(settings: Dict[str, Any], addition: Dict[str, Any]) -> Dict[str,
     return settings
 
 
-def bound_runner(runner: Dict[str, Any], cap_usd: str, tee: Path = TEE_SCRIPT,
-                 per_trial_cap_usd: Optional[str] = None) -> Dict[str, Any]:
-    """Copy of the adapter runner with a nested-spend cap and the bench tee in front (fail closed).
-
-    The nested verifier's cost is outside the author's `--max-budget-usd`; an uncapped runner would make A2
-    cost unbounded, so a runner that is not `claude -p` (no known budget flag) is refused.
-    """
-    argv = list(runner.get("argv") or [])
-    if not argv or argv[0] != "claude" or "-p" not in argv:
-        raise SetupError("cannot cap the nested verifier: the adapter runner argv is not `claude -p ...`")
-    if "--max-budget-usd" in argv:
-        i = argv.index("--max-budget-usd")
-        del argv[i:i + 2]
-    argv += ["--max-budget-usd", cap_usd]
-    out = dict(runner)
-    prefix = ["--per-trial-cap-usd", per_trial_cap_usd] if per_trial_cap_usd else []
-    out["argv"] = [sys.executable, str(tee)] + prefix + ["--"] + argv
-    return out
-
-
-def install_adapter(repo: Path, cap_usd: str = DEFAULT_REVIEW_CAP_USD, per_trial_cap_usd: Optional[str] = None) -> None:
+def install_adapter(repo: Path) -> None:
+    """Install the subagent definition and the Stop hook; make sure no headless runner is configured."""
     adapter = repo / ".verifystack" / "adapters" / "claude-code"
     if not adapter.is_dir():
         raise SetupError(f"the installer did not write {adapter}")
     gates_path = repo / ".verifystack" / "gates.json"
     gates = _read_json(gates_path)
-    gates.setdefault("verdict", {})["runner"] = bound_runner(_read_json(adapter / "runner.json"), cap_usd, per_trial_cap_usd=per_trial_cap_usd)
-    _write_json(gates_path, gates)
+    verdict_cfg = gates.get("verdict")
+    if isinstance(verdict_cfg, dict) and "runner" in verdict_cfg:
+        del verdict_cfg["runner"]  # Amendment 4: the nested runner cannot authenticate; never install or keep one
+        _write_json(gates_path, gates)
     agents_dir = repo / ".claude" / "agents"
     agents_dir.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(adapter / "agents" / "verifystack-verifier.md", agents_dir / "verifystack-verifier.md")
@@ -152,7 +152,7 @@ def install_adapter(repo: Path, cap_usd: str = DEFAULT_REVIEW_CAP_USD, per_trial
     _write_json(settings_path, merge_hooks(settings, _read_json(adapter / "settings.hooks.json")))
 
 
-def setup(repo: Path, kit: Path, cap_usd: str = DEFAULT_REVIEW_CAP_USD, per_trial_cap_usd: Optional[str] = None) -> str:
+def setup(repo: Path, kit: Path) -> str:
     """Run every step; returns the setup commit SHA."""
     repo = repo.resolve()
     init = kit / "scripts" / "init_project.py"
@@ -169,7 +169,7 @@ def setup(repo: Path, kit: Path, cap_usd: str = DEFAULT_REVIEW_CAP_USD, per_tria
         repo,
     )  # fmt: skip
     write_rules(repo)
-    install_adapter(repo, cap_usd, per_trial_cap_usd)
+    install_adapter(repo)
     _git(repo, "add", "-A")
     _git(repo, "-c", "commit.gpgsign=false", "commit", "-q", "-m", SETUP_MESSAGE, env_extra=FIXED_IDENT)
     sha = _git(repo, "rev-parse", "HEAD")
@@ -187,23 +187,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     p = argparse.ArgumentParser(description="Install verifystack into a trial repo (arm A2 setup)")
     p.add_argument("trial_repo", type=Path)
     p.add_argument("--verifystack-dir", type=Path, default=None, help="kit checkout (default: $VERIFYSTACK_DIR)")
-    p.add_argument("--per-review-cap-usd", default=DEFAULT_REVIEW_CAP_USD,
-                   help="--max-budget-usd of each nested verifier run (default %(default)s)")
-    p.add_argument("--per-trial-verifier-cap-usd", default=DEFAULT_TRIAL_CAP_USD,
-                   help="cumulative cap over all nested verifier runs of one trial, enforced by runner_tee.py (default %(default)s)")
     args = p.parse_args(argv)
-    try:
-        if not float(args.per_review_cap_usd) > 0 or not float(args.per_trial_verifier_cap_usd) > 0:
-            raise ValueError
-    except ValueError:
-        sys.stderr.write("setup_verifystack: --per-review-cap-usd and --per-trial-verifier-cap-usd must be positive numbers\n")
-        return 2
     kit = args.verifystack_dir or (Path(os.environ["VERIFYSTACK_DIR"]) if os.environ.get("VERIFYSTACK_DIR") else None)
     if kit is None:
         sys.stderr.write("setup_verifystack: pass --verifystack-dir or set VERIFYSTACK_DIR\n")
         return 2
     try:
-        sha = setup(args.trial_repo, kit, args.per_review_cap_usd, args.per_trial_verifier_cap_usd)
+        sha = setup(args.trial_repo, kit)
     except (SetupError, OSError, ValueError) as exc:
         sys.stderr.write(f"setup_verifystack: {exc}\n")
         return 1

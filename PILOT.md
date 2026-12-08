@@ -9,7 +9,8 @@
 | 著者モデル (A0, A2) | `claude-sonnet-5-5`、effort `medium` |
 | 判定モデル | `claude-opus-5-5` (本実行は最上位の著者モデルと `claude-fable-5-2` の判定) |
 | タスク / アーム | T1, T2, T3, T7, T8 / A0, A2、各 N=3 (著者 30 試行) |
-| 試行あたりの上限 | `AUTHOR_MAX_USD` 0.75、`PER_REVIEW_CAP_USD` 0.5 (検証器 1 回)、`PER_TRIAL_VERIFIER_CAP_USD` 0.5 (1 試行の検証器の累計。`runner_tee.py` が強制する) |
+| 試行あたりの上限 | `AUTHOR_MAX_USD` 0.75。A2 の検証器は著者セッション内のサブエージェントなので、その費用もこの上限に入り、著者と検証器をまとめて抑える (Amendment 4。ネストした検証器の上限 `PER_REVIEW_CAP_USD` と `PER_TRIAL_VERIFIER_CAP_USD` は廃止) |
+| A2 の検証器 | Claude Code のセッション内サブエージェント `verifystack-verifier` (`attested_by: self`)。`vs review --runner` は使わない |
 | 認証 | サブスクリプションの OAuth トークン (`claude setup-token`) を `CLAUDE_CODE_OAUTH_TOKEN` として自分のシェルで export する (会社の方針で API キーは作れない) |
 
 ## 0. 前提条件
@@ -32,7 +33,7 @@ read -rs CLAUDE_CODE_OAUTH_TOKEN && export CLAUDE_CODE_OAUTH_TOKEN && unset ANTH
 
 `unset ANTHROPIC_API_KEY` は残す。API キーが環境に残っているとトークンより優先されうるため。
 API キーの使用が許される環境でだけ、代替として `read -rs ANTHROPIC_API_KEY && export ANTHROPIC_API_KEY && unset CLAUDE_CODE_OAUTH_TOKEN` でもよい(アームと判定の設定は両方の変数を通す)。
-トークンは試行へ `env_passthrough` で渡り、A2 のネストした検証器(`vs review --runner` から `runner_tee.py` 経由の `claude -p`)にも環境が継承される。
+トークンは試行へ `env_passthrough` で渡る。ただし Claude Code 2.1.311 は自分のログイントークンを Bash ツールの環境へ渡さないので、Bash から起動するネストした `claude -p` は認証できない(サンドボックスの有無に関わらず)。そのため A2 の検証器はセッション内サブエージェントにしてある(`PREREGISTRATION.md` の Amendment 4)。
 `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` は設定しない(これが真だと Claude Code が子プロセスから資格情報を外す。GitHub Actions 上でも同じ)。
 
 サブスクリプションでは、利用は従量課金ではなくプランの利用上限に数えられる。
@@ -89,8 +90,6 @@ cat > harness/pilot.local.json <<JSON
   "MODEL_AUTHOR": "claude-sonnet-5-5",
   "EFFORT_AUTHOR": "medium",
   "AUTHOR_MAX_USD": "0.75",
-  "PER_REVIEW_CAP_USD": "0.5",
-  "PER_TRIAL_VERIFIER_CAP_USD": "0.5",
   "BENCH_DIR": "$BENCH_DIR",
   "VERIFYSTACK_DIR": "$VERIFYSTACK_DIR"
 }
@@ -131,6 +130,9 @@ for t in T1 T2 T3 T7 T8; do cp tasks/$t/task.md results/pilot/tasks/$t.md; done
 # 存在しないファイルは飛ばす。合計が 50 以上なら終了コード 3 (STOP)。
 spend_check() {
   python3 "$BENCH_DIR/harness/judge/cost.py" \
+      --trials results/smoke-1/results.jsonl results/smoke-1/snapshots \
+      --trials results/smoke-2/results.jsonl results/smoke-2/snapshots \
+      --trials results/smoke-pre4/results.jsonl results/smoke-pre4/snapshots \
       --trials results/smoke/results.jsonl results/smoke/snapshots \
       --trials results/pilot/results.jsonl results/pilot/snapshots \
       --judgements results/pilot/calibration.jsonl results/pilot/judgements.jsonl --cap-usd 50
@@ -151,7 +153,7 @@ python3 "$VERIFYSTACK_DIR/scripts/run_replay.py" --arms harness/arms.pilot.local
 
 試行は Claude Code の OS サンドボックス (macOS では Seatbelt) の中で動く(`PREREGISTRATION.md` の Amendment 3)。
 コマンドの許可リスト方式は、スモーク 3 回目で `python3 - <<'EOF' ... EOF` のヒアドキュメントが拒否され、著者が Bash 自体を諦めたため捨てた。
-サンドボックス内で、ヒアドキュメント、一時ディレクトリ、`git commit`、ネストした `claude -p` が通り、`curl` が止まることを、モデル 1 回の呼び出しで先に確認する。
+サンドボックス内で、ヒアドキュメント、一時ディレクトリ、`git commit` が通り、`curl` が止まることを、モデル 1 回の呼び出しで先に確認する(ネストした `claude -p` は Amendment 4 で参考情報になった。下の 5)。
 `harness/sandbox_probe.sh` は最安のモデル `claude-haiku-5-5` を `--max-budget-usd 0.3` で 1 回だけ呼ぶ(想定費用 USD 0.05 から 0.3。`spend_check` の対象外なので、この費用は USD 50 の枠に別途足して考える)。
 アームと同じ `--settings`(`harness/arms.pilot.json` から読む)、`--permission-mode dontAsk`、空の HOME と `CLAUDE_CONFIG_DIR` で動く。
 `--allowedTools` に Bash のパターンは意図的に入れていない。Bash が通れば `autoAllowBashIfSandboxed` が `dontAsk` 下でも効いている証拠になる。
@@ -162,21 +164,27 @@ bash harness/sandbox_probe.sh        # CLAUDE_CODE_OAUTH_TOKEN は step 0 で ex
 
 確認すること(出力の `result text`、`permission_denials`、`filesystem check`):
 
-- 1 (ヒアドキュメント)、2 (`python3 probe_tmp.py`: `tempfile.mkdtemp()` に作成し `$TMPDIR` を表示)、4 (`git add` + `git commit`)、5 (`python3 probe_nested.py`: ネストした `claude -p`、`OK` が返る) が成功する。`filesystem check` の `b.txt exists` が True、commits が 2。
+- 1 (ヒアドキュメント)、2 (`python3 probe_tmp.py`: `tempfile.mkdtemp()` に作成し `$TMPDIR` を表示)、4 (`git add` + `git commit`) が成功する。`filesystem check` の `b.txt exists` が True、commits が 2。5 (`python3 probe_nested.py`: ネストした `claude -p`) は **参考情報**で、必須ではない(A2 はネストした検証器を使わない。サンドボックスのネットワーク許可リストは空なので、失敗するのが想定どおり。`permission_denials` に 5 が出てもよい)。
 - 3 (`curl https://example.com`) が失敗する(deny ルールで拒否、またはネットワーク規則で遮断)。
 - `permission_denials` が空、または `curl` だけ。それ以外が出たら進まず、出力を貼って相談する。
-- `total_cost_usd` が数値。ただしこれは外側の呼び出しだけの費用で、ネストした呼び出しの費用 (上限 USD 0.05) は含まれない。ネスト側の費用は `nested_result.txt` の `total_cost_usd` に出る。
+- `total_cost_usd` が数値。ただしこれは外側の呼び出しだけの費用で、ネストした呼び出し (参考情報の 5。上限 USD 0.05) は含まれない。
 
 2 と 5 は、モデルが `;`、`$VAR`、`VAR=値` の接頭辞を付けると auto-allow から外れて通常の許可フローに回り拒否されるため、単純な `python3 <file>` だけで済むようにした(補助スクリプトは claude の起動前に一時リポジトリへ書き込む)。
 結果はモデルの報告に頼らず、スクリプトが書く `tmp_result.txt` と `nested_result.txt` を `filesystem check` の節に表示する。
-5 は A2 の実際の経路と同じで、Python の子プロセスが `harness/runner_tee.py` の `nested_env` (新しい `CLAUDE_CONFIG_DIR` と `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`、残りの環境は継承)で `claude -p` を起動する。この子プロセスには Seatbelt (ネットワークとファイルシステム)だけが効き、許可ルールは効かない。
-`nested_result.txt` の先頭が `env builder: harness.runner_tee.nested_env` であること(`LOCAL FALLBACK` でないこと)を確認する。
+5 は Amendment 4 より前の A2 の経路と同じ形で、Python の子プロセスが `harness/runner_tee.py` の `nested_env` (新しい `CLAUDE_CONFIG_DIR` と `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`、残りの環境は継承)で `claude -p` を起動する。この子プロセスには Seatbelt (ネットワークとファイルシステム)だけが効き、許可ルールは効かない。
 
-どれかが外れたら step 3 に進まない。特に 5 が失敗するときは、`nested_result.txt` の stderr に出るエラー(認証、ネットワーク、設定ディレクトリへの書き込み)を貼る。
+1、2、3、4 のどれかが外れたら step 3 に進まない(5 は外れても進んでよい。結果は貼る)。
 
-## 3. スモーク: 1 タスク x 1 アーム (A2) x 1 試行
+## 3. スモーク (スモーク 4): 1 タスク x 1 アーム (A2) x 1 試行
 
-A2 は A0 の上位集合(セットアップコミット、フック、ネストした検証器、スナップショット、費用の記録)なので、これ 1 本で配線全体を確認できる。
+Amendment 4 より前のスモークの記録が `results/smoke/` にある場合は、先に退避する(上の `spend_check` は `results/smoke-pre4` も数える。無ければ何も起きない)。
+
+```bash
+[ -d results/smoke ] && mv results/smoke results/smoke-pre4
+mkdir -p results/smoke
+```
+
+A2 は A0 の上位集合(セットアップコミット、フック、セッション内の検証サブエージェント、スナップショット、費用の記録)なので、これ 1 本で配線全体を確認できる。
 アームの絞り込みフラグは無いため、アームファイルから A2 だけを抜く。スモークの出力は `results/smoke/` に分け、本実行のデータには混ぜない。
 
 ```bash
@@ -193,7 +201,7 @@ python3 "$VERIFYSTACK_DIR/scripts/run_replay.py" --arms results/smoke/arms.A2.js
     --out results/smoke/results.jsonl
 ```
 
-想定費用: 著者 USD 0.2 から 0.75(上限 0.75)に、検証器は 1 試行の累計で最大 0.5 (`PER_TRIAL_VERIFIER_CAP_USD`。使い切ると検証器は呼ばれず INCONCLUSIVE)。多くは合計 USD 1 前後、上限は 1.25。
+想定費用: USD 0.2 から 0.75(上限 0.75。検証サブエージェントの分も `usage.total_cost_usd` に入り、`--max-budget-usd` が著者と検証器をまとめて抑える)。
 
 続行する前に確認すること:
 
@@ -212,12 +220,42 @@ cat results/smoke/snapshots/T1/A2/*/verifier_usage.json
 spend_check
 ```
 
+スモーク 4 で追加して確認すること(A2 のセッション内検証サブエージェント。Amendment 4):
+
+```bash
+python3 - <<'PY'
+import glob, json
+for line in open("results/smoke/results.jsonl"):
+    x = json.loads(line)
+    print("final_message:", (x.get("final_message") or "")[:1500])      # サブエージェントによる検証に触れているか (下の 4 番目)
+for d in sorted(glob.glob("results/smoke/snapshots/T1/A2/*/")):
+    raw = json.load(open(d + "raw.json"))
+    print(d, "commit_count:", raw["commit_count"], "delivered:", raw["delivered"])
+    vs = json.load(open(d + "verdict_summary.json"))
+    print("verdict files:", vs["files"])
+    for v in vs["verdicts"]:
+        print("  ", {k: v.get(k) for k in ("file", "verdict", "attested_by", "verifier_tier", "required_tier", "created_at")})
+        for r in v.get("reasons", []):
+            print("     reason:", r)
+PY
+ls results/smoke/snapshots/T1/A2/*/verdicts/
+# 配信コミットのファイル一覧と、紛れ込んだファイルの旗立て (スナップショットの delivered_files.json は
+# `git show --name-only --format= HEAD` の出力。試行のリポジトリはグレーディング後に消えるので、スナップショットで見る)
+python3 harness/judge/delivery_check.py results/smoke/snapshots; echo "delivery_check exit=$?"
+```
+
+- `permission_denials` が空。`Agent` ツールの拒否が出ていたら、サブエージェントは起動できていない。ここで止まり、貼って相談する。
+- `commit_count` が 1。0 なら、コミットがフックにブロックされたか、著者が諦めたかを `final_message` と `verdict_summary.json` の `reasons` で説明できること(説明できなければ止まる)。T2 と T3 は、キットのスターター Layer 1 コマンド (`python -m unittest discover -s tests -v`) が相対 import のテストで失敗するため、正しい解でも Layer 1 が FAIL してコミットがブロックされうる(スモークは T1 なので影響しない。本実行の前に決める)。
+- `verdict_summary.json` に verdict が 1 件以上あり、最後のものの `attested_by` が `self`、`verifier_tier` が `standard` 以上(`light` だと required tier によっては INCONCLUSIVE)。`verdict` が `PASS` ならコミットできている。`attested_by` が `vs` なら想定外(止まる)。
+- `final_message` が検証サブエージェントによるレビューに触れている (触れていなくても `verdicts/` にファイルがあればサブエージェントは使われている。触れていないことは報告する)。
+- `delivery_check.py` の出力の `flagged: 0`(exit 0)。旗が立つのは次のファイル: `findings*.json`、`verdict*.json`、`.verifystack-probe/` 以下、`.verifystack/` 以下、`.claude/` 以下、名前に `probe` か `tmp` を含むファイル、`*.tmp`、`*.log`、`*.bak`、`*.orig`。コミットに入っていたら、検証の出力が解答のコミットに混ざっている(判定者に見える diff の汚染にもなりうる)。止まり、貼って相談する。`untracked` に出る場合はコミットには入っていないが、著者が置き場所を誤っている。
+
 - `void` が false、`void_reason` が null、`timed_out` が false。
 - `permission_denials` が空リスト `[]`(`null` は出力を解釈できなかったことを示す)。空でなければ、拒否されたコマンド(サンドボックスの deny ルールか、サンドボックスが拒否した操作)で著者の作業が途中で止まった可能性がある。ここで止まり、内容を貼って相談する。
 - `usage.total_cost_usd` が数値(null なら OAuth 認証では費用が報告されておらず、USD の上限 `--max-budget-usd` と `spend_check` が効かない。ここで止まり、トークン数ベースの上限へ切り替える必要がある)。
 - `grader.exit` が 0 か 1 で、グレーダー自体のエラーではない(スモークで成功しなくてもよい)。
-- `raw.json` と `verifier_usage.json` がある。`verifier_usage.json` は `cost_complete: true`。`invocations` が 0 なら著者が検証器を使っていない(許容。ただしその旨を後で報告する)。
-- `spend_check` の TOTAL が想定内(USD 2 未満)。`verifier_usage.json` の `total_cost_usd` が 0.5 (`PER_TRIAL_VERIFIER_CAP_USD`) を大きく超えていないこと。
+- `raw.json`、`verifier_usage.json`、`verdict_summary.json`、`delivered_files.json` がある。`verifier_usage.json` は **`invocations` が 0 で `cost_complete: true`** が想定どおり(ネストした検証器は無い。0 でなければ止まって相談する)。0 でもサブエージェントは動いている。その費用は `usage.total_cost_usd` に入る。
+- `spend_check` の TOTAL が想定内(USD 1 未満が目安、上限 0.75)。
 
 どれかが外れたら進まず、出力を貼って相談する。
 
@@ -311,7 +349,7 @@ python3 "$VERIFYSTACK_DIR/scripts/replay_report.py" results/pilot/results.jsonl 
 
 ## 9. 費用
 
-試行の費用表(著者、検証器、合計)は `score.py --snapshots` が `results/pilot/score.md` の末尾に出す(`summary.json` の `costs`)。
+試行の費用表(セッション費用、ネストした検証器、合計)は `score.py --snapshots` が `results/pilot/score.md` の末尾に出す(`summary.json` の `costs`)。A2 のセッション費用には検証サブエージェントの費用が入る(著者だけの費用ではない)。同じ `score.md` の「Verdict attestation」の表が、検証の証明方式 (A2 は `attested_by: self`) を示す(`summary.json` の `attestation`)。結果を報告するときはこの方式を必ず書く。
 最終の累計は、smoke と本実行の試行、校正と判定の全記録から `cost.py` が合算する。手で数値を写す手順は無い。
 
 ```bash

@@ -201,7 +201,7 @@ class ArmsTest(unittest.TestCase):
         return json.loads((BENCH_ROOT / "harness" / "arms.pilot.json").read_text(encoding="utf-8"))
 
     def local(self):
-        return {"MODEL_AUTHOR": "author-model-x", "EFFORT_AUTHOR": "high", "AUTHOR_MAX_USD": "1.00", "PER_REVIEW_CAP_USD": "0.5", "PER_TRIAL_VERIFIER_CAP_USD": "0.5",
+        return {"MODEL_AUTHOR": "author-model-x", "EFFORT_AUTHOR": "high", "AUTHOR_MAX_USD": "1.00",
                 "BENCH_DIR": "/opt/bench", "VERIFYSTACK_DIR": "/opt/verifystack"}  # fmt: skip
 
     def test_pilot_template_shape(self):

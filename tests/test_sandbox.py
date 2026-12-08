@@ -17,12 +17,12 @@ from tests.test_cost import init_repo
 
 ARMS = BENCH_ROOT / "harness" / "arms.pilot.json"
 PROBE = BENCH_ROOT / "harness" / "sandbox_probe.sh"
-LOCAL = {"MODEL_AUTHOR": "author-model-x", "EFFORT_AUTHOR": "high", "AUTHOR_MAX_USD": "1.00", "PER_REVIEW_CAP_USD": "0.5",
-         "PER_TRIAL_VERIFIER_CAP_USD": "0.5", "BENCH_DIR": "/opt/bench", "VERIFYSTACK_DIR": "/opt/verifystack"}  # fmt: skip
+LOCAL = {"MODEL_AUTHOR": "author-model-x", "EFFORT_AUTHOR": "high", "AUTHOR_MAX_USD": "1.00",
+         "BENCH_DIR": "/opt/bench", "VERIFYSTACK_DIR": "/opt/verifystack"}  # fmt: skip
 
 EXPECTED_SETTINGS = {
     "sandbox": {"enabled": True, "autoAllowBashIfSandboxed": True, "allowUnsandboxedCommands": False, "failIfUnavailable": True,
-                "network": {"allowedDomains": ["api.anthropic.com"]}},
+                "network": {"allowedDomains": []}},
     "permissions": {"deny": ["Bash(rm -rf *)", "Bash(curl *)", "Bash(wget *)", "Bash(sudo *)", "Bash(ssh *)", "Bash(git push *)"]},
 }  # fmt: skip
 
@@ -66,7 +66,7 @@ class ArmSandboxSettingsTest(unittest.TestCase):
             argv = shlex.split(arm["agent_cmd"])
             self.assertEqual(argv[argv.index("--permission-mode") + 1], "dontAsk")
             allowed = argv[argv.index("--allowedTools") + 1].split(",")
-            for item in ("Read", "Edit", "Write", "Grep", "Glob", "Bash(python3 *)", "Bash(git *)", "Bash(cd *)"):
+            for item in ("Read", "Edit", "Write", "Grep", "Glob", "Agent", "Bash(python3 *)", "Bash(git *)", "Bash(cd *)"):
                 self.assertIn(item, allowed)
 
     def test_settings_survive_the_shell_run_replay_uses(self):
@@ -85,7 +85,15 @@ class ArmSandboxSettingsTest(unittest.TestCase):
                 self.assertEqual(argv[argv.index("--max-budget-usd") + 1], "1.00")
                 self.assertEqual(argv[-1], "1.00")
                 self.assertIn("--no-session-persistence", argv)
-                self.assertTrue(argv[argv.index("--allowedTools") + 1].startswith("Read,Edit,Write,Grep,Glob,Bash(python3 *)"))
+                self.assertTrue(argv[argv.index("--allowedTools") + 1].startswith("Read,Edit,Write,Grep,Glob,Agent,Bash(python3 *)"))
+
+    def test_no_network_domain_is_allowed_in_the_sandbox(self):
+        """Amendment 4: `api.anthropic.com` was only for the nested verifier; Bash gets no outbound network at all."""
+        for arm in rendered_arms():
+            argv = shlex.split(arm["agent_cmd"])
+            settings = json.loads(argv[argv.index("--settings") + 1])
+            self.assertEqual(settings["sandbox"]["network"]["allowedDomains"], [])
+        self.assertNotIn("api.anthropic.com", ARMS.read_text(encoding="utf-8"))
 
     def test_render_leaves_the_settings_untouched(self):
         text = json.dumps(rendered_arms())

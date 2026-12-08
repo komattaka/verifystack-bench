@@ -70,6 +70,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         r"\bvs\.py\b",
         r"\bvs\s+(?:gate|verdict|diff|patch-id|run|init|decision|verify)\b",
         r"\bverdicts?\b",
+        r"\bverifier\b",
+        r"\bsub-?agents?\b",
         r"attested[_ -]?by",
         r"patch[-_ ]?ids?\b",
         r"gates\.json",

@@ -13,7 +13,7 @@ verifystack repository, before any main run. This repository holds the tasks and
 |---|---|---|
 | A0 | Vanilla, top model, task prompt only | Baseline |
 | A1 | A0 plus a "review your own work before reporting" prompt | Placebo: extra tokens and self-review without the kit |
-| A2 | verifystack full (gates, runner verifier, hooks, ladder, principles) | Headline: does the kit help |
+| A2 | verifystack full (gates, in-session verifier subagent, hooks, ladder, principles) | Headline: does the kit help |
 | A3 | A2 plus cheap implementer and consequence-based tier routing | Does the Orchestrator model gain, in quality per USD |
 
 Every arm gets the same task text, limits and tool allowlist, in a fresh config
@@ -141,30 +141,30 @@ also check the arms file against the real runner).
 The A2 `setup_cmd` runs `harness/setup_verifystack.py`, which installs what a real adopter has, with no
 model call: the kit installer (`init_project.py --profile claude-code --skills-dir .claude/skills
 --write-gates`, tier full), a root `AGENTS.md` router plus a `CLAUDE.md` importing it (Claude Code loads
-`CLAUDE.md`, not `AGENTS.md`), `verdict.runner` in `.verifystack/gates.json` from the Claude Code adapter, the
-verifier agent in `.claude/agents/`, the non-blocking Stop hook in `.claude/settings.json`, and `vs hooks
+`CLAUDE.md`, not `AGENTS.md`; the root `AGENTS.md` also tells the author the in-session verification flow), no
+`verdict.runner` (pre-pilot Amendment 4), the verifier agent in `.claude/agents/`, the non-blocking Stop hook in `.claude/settings.json`, and `vs hooks
 install` (pre-commit, pre-push). All of it is one setup commit on top of the task base, made before the agent
 starts and marked by the ref `refs/bench/setup`. The graders still read the task base; `blind.py` diffs and
 counts commits from the setup ref, so neither the kit files nor the extra commit reach the judge (the kit
 paths are also in its exclusion globs). A0 gets none of this (`tests/test_setup.py` checks both arms).
 `pilot.local.json` needs `BENCH_DIR` (this checkout) next to `VERIFYSTACK_DIR`.
 
-Nested verifier cost (A2). `vs review --runner` starts a nested `claude -p` whose spend is outside the author's
-`--max-budget-usd` and not in the trial's `usage`. `setup_verifystack.py` therefore (1) adds `--max-budget-usd
-<PER_REVIEW_CAP_USD>` (local config, default 0.5) to the runner argv in `gates.json`, and (2) puts
-`harness/runner_tee.py` in front of it, which passes stdout, stderr and the exit code through and appends each
-invocation's stdout to `<git dir>/bench-verifier.jsonl` outside the tree. `snapshot.py` parses that log (and
-`.verifystack/run/*/runner.stdout`) into `verifier_usage.json` next to `raw.json`: invocations, summed
-`total_cost_usd`, tokens and turns, null where not reported, plus `cost_complete`. `score.py --snapshots
-"$BENCH_SNAPSHOT_DIR"` adds a per-arm table with author, verifier and total cost; unknown cost makes the total a
-flagged lower bound (`>=`, `total_is_lower_bound`). Limitations: the kit keys a run directory by patch-id, so
-without the tee log repeated reviews of one patch-id overwrite each other (the run-directory-only count is a floor
-and marked incomplete); on a runner timeout the kit kills only the tee wrapper, so that run's log line is missing.
-Re-render the arms file after adding `PER_REVIEW_CAP_USD` to `pilot.local.json`.
+Verifier and cost (A2, pre-pilot Amendment 4). Claude Code withholds its login token from the Bash tool, so a nested
+`vs review --runner` (`claude -p` under env-token auth) cannot authenticate. A2 therefore verifies with the in-session
+`verifystack-verifier` subagent: the verdicts are `attested_by: self`, and the author runs the kit's own non-runner flow
+(stage, `vs gate --full`, `vs review --prepare`, subagent on the brief, `vs verdict record`, commit). The subagent's tokens
+are inside the author session, so `usage.total_cost_usd` and `--max-budget-usd` cover author and verifier together, and A2's
+"author" cost column is author plus verifier. `harness/runner_tee.py`, `harness/verifier_usage.py` and
+`verifier_usage.json` stay in the repository for a later experiment with an attested runner; in the pilot
+`verifier_usage.json` shows 0 invocations. `snapshot.py` also copies the trial's `.verifystack/verdicts/` into the
+snapshot (`verdicts/`, `verdict_summary.json`, unblinded; `blind.py` never reads them), records the delivered commit's
+files (`delivered_files.json`, checked by `harness/judge/delivery_check.py`), and `score.py --snapshots
+"$BENCH_SNAPSHOT_DIR"` adds the cost table (unknown cost makes the total a flagged lower bound, `>=`) and a verdict
+attestation table. Results must state the attestation mode.
 
 Known asymmetries, by design: with the hooks installed an A2 `git commit` is blocked until a PASS verdict
 exists for the staged patch (the kit's rule; the agent may run `python3 .verifystack/scripts/vs.py ...`), and
-the A2 agent can spend extra budget on the verifier (capped per review and counted, see above). Grading reads the working tree, not commits.
+the A2 agent spends part of its budget on the in-session verifier (inside the same cap, see above). Grading reads the working tree, not commits.
 
 ## Status
 

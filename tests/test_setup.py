@@ -1,3 +1,4 @@
+import json
 import os
 import subprocess
 import sys
@@ -59,6 +60,28 @@ class RulesAndSettingsTest(unittest.TestCase):
             self.assertTrue(agents.startswith("# project rules"))
             self.assertEqual(agents.count("@.verifystack/AGENTS.md"), 1)
 
+    def test_root_rules_describe_the_in_session_flow(self):
+        text = sv.ROOT_AGENTS_MD
+        for needle in ("verifystack-verifier", "Agent tool", "vs review --prepare", "vs verdict record --from",
+                       "--author-tier standard", "vs verdict check", "attested_by: self", ".verifystack/run/findings-input.json"):
+            self.assertIn(needle, text)
+        self.assertIn("vs review --runner", text)  # named only to say it does not apply
+        self.assertNotIn("/Users/", text)  # no local absolute paths in installed text
+        self.assertEqual(text.count("@.verifystack/AGENTS.md"), 1)
+
+    def test_install_adapter_removes_a_runner_the_kit_might_ship(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            adapter = repo / ".verifystack" / "adapters" / "claude-code"
+            (adapter / "agents").mkdir(parents=True)
+            (adapter / "agents" / "verifystack-verifier.md").write_text("agent\n", encoding="utf-8")
+            (adapter / "settings.hooks.json").write_text('{"hooks": {"Stop": [{"hooks": []}]}}', encoding="utf-8")
+            sv._write_json(repo / ".verifystack" / "gates.json", {"verdict": {"enforce_at": "commit", "runner": {"argv": ["claude", "-p"]}}})
+            sv.install_adapter(repo)
+            self.assertEqual(sv._read_json(repo / ".verifystack" / "gates.json"), {"verdict": {"enforce_at": "commit"}})
+            self.assertTrue((repo / ".claude" / "agents" / "verifystack-verifier.md").is_file())
+            self.assertIn("Stop", sv._read_json(repo / ".claude" / "settings.json")["hooks"])
+
     def test_merge_hooks_keeps_existing_settings_and_adds_once(self):
         add = {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "x"}]}]}}
         settings = {"permissions": {"allow": ["Read"]}, "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "mine"}]}]}}
@@ -106,12 +129,54 @@ class ArmIsolationTest(unittest.TestCase):
         self.assertTrue((r / ".verifystack" / "AGENTS.md").is_file())
         self.assertTrue((r / ".verifystack" / "scripts" / "vs.py").is_file())
         gates = sv._read_json(r / ".verifystack" / "gates.json")
-        self.assertEqual(gates["verdict"]["runner"]["tool"], "claude-code")
+        self.assertNotIn("runner", gates["verdict"])  # Amendment 4: no headless runner, no runner_tee wiring
+        self.assertNotIn("runner_tee", json.dumps(gates))
         self.assertEqual(gates["quality_gate_commands"][0][:3], ["python", "-m", "unittest"])
         self.assertTrue((r / ".claude" / "agents" / "verifystack-verifier.md").is_file())
         self.assertIn("Stop", sv._read_json(r / ".claude" / "settings.json")["hooks"])
         for hook in ("pre-commit", "pre-push"):
             self.assertTrue((r / ".git" / "hooks" / hook).is_file(), hook)
+
+    def test_the_in_session_flow_is_accepted_by_the_pre_commit_hook(self):
+        """No model: hand-written findings stand in for the subagent. Layer 1 + brief + `verdict record` (attested_by self)
+        + the commit hook, in a scratch A2 trial repository."""
+        flow = Path(self.tmp.name) / "flow"
+        materialize(flow, "T1")  # T1's visible tests pass under the kit's starter Layer 1 command (T2 and T3's do not: see PILOT.md)
+        sv.setup(flow, find_kit())
+        (flow / "README.md").write_text((flow / "README.md").read_text(encoding="utf-8") + "\nagent edit\n", encoding="utf-8")
+        shim = Path(self.tmp.name) / "shim"  # gates.json runs `python -m unittest`; not every host has a `python`
+        shim.mkdir()
+        (shim / "python").symlink_to(sys.executable)
+        env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull, PATH=str(shim) + os.pathsep + os.environ["PATH"],
+                   **sv.FIXED_IDENT)
+        run = lambda *a: subprocess.run(a, cwd=str(flow), capture_output=True, text=True, env=env)  # noqa: E731
+        vs = [sys.executable, str(flow / ".verifystack" / "scripts" / "vs.py")]
+        run("git", "add", "-A")
+        gate = run(*vs, "gate", "--full")
+        self.assertEqual(gate.returncode, 0, gate.stdout + gate.stderr)
+        prep = run(*vs, "review", "--prepare")
+        self.assertEqual(prep.returncode, 0, prep.stderr)
+        patch = [x for x in prep.stdout.splitlines() if x.startswith("patch-id: ")][0].split()[1]
+        paths = run("git", "diff", "--cached", "--name-only").stdout.split()
+        findings = {"schema": "verifystack/findings@1", "patch_id": patch,
+                    "verifier": {"tool": "claude-code", "model": "sonnet", "model_family": "claude", "tier": "standard"},
+                    "coverage": {"paths_reviewed": paths, "categories_checked": ["correctness", "contract", "decision", "test_integrity", "hygiene_security"]},
+                    "findings": [], "summary": "stub"}  # fmt: skip
+        (flow / ".verifystack" / "run" / "findings-input.json").write_text(json.dumps(findings), encoding="utf-8")
+        rec = run(*vs, "verdict", "record", "--from", ".verifystack/run/findings-input.json", "--author-tool", "claude-code",
+                  "--author-model", "m", "--author-tier", "standard")
+        self.assertEqual(rec.returncode, 0, rec.stdout + rec.stderr)
+        self.assertIn("attested_by self", rec.stdout)
+        self.assertEqual(run(*vs, "verdict", "check").returncode, 0)
+        commit = run("git", "commit", "-q", "-m", "agent change")
+        self.assertEqual(commit.returncode, 0, commit.stdout + commit.stderr)
+        verdict = json.loads((flow / ".verifystack" / "verdicts" / f"{patch}.json").read_text())
+        self.assertEqual((verdict["verdict"], verdict["verifier"]["attested_by"]), ("PASS", "self"))
+        # and `--runner` cannot work: nothing is configured (a new change, so there is something to verify)
+        (flow / "README.md").write_text((flow / "README.md").read_text(encoding="utf-8") + "second edit\n", encoding="utf-8")
+        run("git", "add", "-A")
+        runner = run(*vs, "review", "--runner", "--author-tool", "claude-code", "--author-model", "m", "--author-tier", "standard")
+        self.assertNotEqual(runner.returncode, 0, runner.stdout)
 
     def test_setup_is_one_commit_on_the_task_base(self):
         self.assertEqual(git(self.a2, "rev-parse", f"{self.setup_sha}^"), self.base)

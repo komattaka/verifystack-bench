@@ -1,8 +1,14 @@
-"""Per-arm trial cost: author cost + nested verifier cost, reported separately and as a total.
+"""Per-arm trial cost: author cost + nested-runner verifier cost, reported separately and as a total.
 
-Author cost is `usage.total_cost_usd` of each `run_replay` results record. Verifier cost is
-`<snapshots>/<task>/<arm>/<trial>/verifier_usage.json` written by `snapshot.py` (arm A2's nested
-`vs review --runner` runs sit outside the author's budget). Nothing is guessed:
+Author cost is `usage.total_cost_usd` of each `run_replay` results record. Nested-runner verifier cost is
+`<snapshots>/<task>/<arm>/<trial>/verifier_usage.json` written by `snapshot.py` (a nested `vs review --runner` run
+sits outside the author's budget).
+
+Pre-pilot Amendment 4: arm A2 no longer has a nested runner. Its verifier is Claude Code's in-session subagent, whose
+tokens fall inside the author session: `usage.total_cost_usd` of the A2 record INCLUDES the verifier, and
+`--max-budget-usd` caps author and verifier together. The nested-runner column is therefore expected to be 0 with 0
+runs, and A2's "Author" cost must not be read as author-only (it is author + in-session verifier). The A0 vs A2
+cost comparison is still total vs total. Nothing is guessed:
 
 * a trial with no author cost, a missing `verifier_usage.json`, or `cost_complete: false` is UNKNOWN for that
   part and is counted in `*_unknown_trials`;
@@ -98,10 +104,12 @@ def format_markdown(rows: List[Dict[str, Any]]) -> str:
         "",
         "## Trial cost (USD)",
         "",
-        "Total = author cost + nested verifier cost. A total marked `>=` is a lower bound: some cost is unknown "
-        "(not reported, or no complete verifier record) and is never guessed.",
+        "Total = session cost + nested-runner cost. The session cost (the \"Author\" column) is the whole Claude Code "
+        "session: for A2 it INCLUDES the in-session verifier subagent (Amendment 4), so it is not author-only; the "
+        "nested-runner columns are expected to be 0 (no `vs review --runner` runs). A total marked `>=` is a lower "
+        "bound: some cost is unknown (not reported, or no complete record) and is never guessed.",
         "",
-        "| Arm | Trials | Author | Author unknown | Verifier | Verifier runs | Verifier unknown | Total |",
+        "| Arm | Trials | Author (session) | Author unknown | Nested runner | Runner runs | Runner unknown | Total |",
         "|---|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for a in rows:

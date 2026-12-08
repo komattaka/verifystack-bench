@@ -11,6 +11,10 @@
 #   export CLAUDE_CODE_OAUTH_TOKEN=...   # as in PILOT.md step 0
 #   bash harness/sandbox_probe.sh
 #
+# Pre-pilot Amendment 4: arm A2 has no nested `claude -p` verifier any more (its verifier is the in-session subagent) and the
+# sandbox network allow-list is empty, so command 5 (nested Claude Code call) is INFORMATIONAL: expect it to fail with a
+# network or authentication error; it is no longer a precondition of the pilot. Commands 1 to 4 still are.
+#
 # Standard tools only: bash, python3 (3.9+), git, claude. The token is never put on a command line.
 
 set -euo pipefail
