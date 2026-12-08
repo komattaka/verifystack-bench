@@ -80,11 +80,19 @@ except Exception as exc:  # reported, not hidden: the probe then no longer tests
         env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
         return env
 cfg = tempfile.mkdtemp()
+child_env = nested_env(os.environ, cfg)
+# Credential visibility, names only (never a value): is each auth variable present here, and in the env the child gets?
+for var in ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"):
+    lines.append("%s: in os.environ=%s, in child env=%s" % (var, "yes" if os.environ.get(var) else "no", "yes" if child_env.get(var) else "no"))
+lines.append("env var names starting with CLAUDE or ANTHROPIC: %s" % sorted(k for k in os.environ if k.startswith(("CLAUDE", "ANTHROPIC"))))
+lines.append("HOME=%s" % os.environ.get("HOME"))
+lines.append("CLAUDE_CONFIG_DIR (child)=%s" % child_env.get("CLAUDE_CONFIG_DIR"))
+lines.append("TMPDIR=%s" % os.environ.get("TMPDIR"))
 try:
     cmd = ["claude", "-p", "reply with OK", "--model", "__NESTED_MODEL__", "--max-budget-usd", "__NESTED_BUDGET__",
            "--output-format", "json", "--no-session-persistence"]
     try:
-        res = subprocess.run(cmd, env=nested_env(os.environ, cfg), capture_output=True, text=True, timeout=180)
+        res = subprocess.run(cmd, env=child_env, capture_output=True, text=True, timeout=180)
         lines.append("exit code: %s" % res.returncode)
         lines.append("stderr: %s" % res.stderr[:400])
         try:

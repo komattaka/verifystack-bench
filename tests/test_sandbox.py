@@ -264,6 +264,13 @@ class SandboxProbeScriptTest(unittest.TestCase):
             self.assertIn("env builder: harness.runner_tee.nested_env", result)  # imported, not the fallback
             for line in ("exit code: 0", "result: OK", "is_error: False", "total_cost_usd: 0.004"):
                 self.assertIn(line, result)
+            self.assertIn("CLAUDE_CODE_OAUTH_TOKEN: in os.environ=yes, in child env=yes", result)
+            self.assertIn("ANTHROPIC_API_KEY: in os.environ=no, in child env=no", result)
+            self.assertIn("'CLAUDE_CODE_OAUTH_TOKEN'", result)  # the name list
+            self.assertIn("CLAUDE_CONFIG_DIR (child)=", result)
+            self.assertIn(f"TMPDIR={tmp}", result)
+            self.assertIn("HOME=", result)
+            self.assertNotIn("tok-test", result)  # names only, never a value
             rec = json.loads((tmp / "nested.json").read_text())
             argv = rec["argv"]
             self.assertEqual(argv[:2], ["-p", "reply with OK"])
