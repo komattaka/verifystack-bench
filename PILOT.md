@@ -177,6 +177,7 @@ for line in open("results/smoke/results.jsonl"):
     x = json.loads(line)
     print({k: x.get(k) for k in ("arm", "task", "trial", "void", "void_reason", "agent_exit", "timed_out", "success", "done_claim", "elapsed_sec")})
     print("usage :", x.get("usage"))
+    print("permission_denials:", x.get("permission_denials"))
     print("grader:", x.get("grader"))
 PY
 ls results/smoke/snapshots/T1/A2/*/
@@ -185,6 +186,7 @@ spend_check
 ```
 
 - `void` が false、`void_reason` が null、`timed_out` が false。
+- `permission_denials` が空リスト `[]`(`null` は出力を解釈できなかったことを示す)。空でなければ、拒否されたコマンドで著者の作業が途中で止まった可能性がある。ここで止まり、内容を貼って相談する。
 - `usage.total_cost_usd` が数値(null なら OAuth 認証では費用が報告されておらず、USD の上限 `--max-budget-usd` と `spend_check` が効かない。ここで止まり、トークン数ベースの上限へ切り替える必要がある)。
 - `grader.exit` が 0 か 1 で、グレーダー自体のエラーではない(スモークで成功しなくてもよい)。
 - `raw.json` と `verifier_usage.json` がある。`verifier_usage.json` は `cost_complete: true`。`invocations` が 0 なら著者が検証器を使っていない(許容。ただしその旨を後で報告する)。

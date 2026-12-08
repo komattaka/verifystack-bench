@@ -79,6 +79,20 @@ Grading is unchanged: every grader and the judge snapshot read the working tree 
 commit neither helps nor hurts the score. `raw.json` additionally records `delivered` (`commit_count > 0`) as a
 process field only. The smoke record is excluded from analysis, and the pilot has not started.
 
+## Amendment 2 (2026-12-08, before any pilot data; second smoke trial)
+
+The `--allowedTools` list of both arms is widened, identically, from a narrow list (python3, five git
+subcommands, ls, cat) to an ordinary local-development allow-list: Read, Edit, Write, Grep, Glob and
+`Bash(<cmd> *)` for python3, python, pytest, git, ls, cat, head, tail, wc, grep, find, diff, mkdir, touch, cp,
+mv, sed, echo and cd. `rm`, `curl`, `wget` and a bare `Bash` stay disallowed and `--permission-mode dontAsk` is
+unchanged. Reason: in the second smoke trial (T1 x A2) the narrow list denied an ordinary development command
+mid-task, so the author could not create its test file, run the tests, run `vs gate` or commit (`invocations: 0`,
+`commit_count: 0`); the denial would have hit both arms alike and measured the allow-list, not the treatment. The
+two arms stay byte-identical except for `setup_cmd` and `BENCH_ARM`. Both smoke records are excluded from
+analysis, and the pilot has not started. In addition, the replay record now carries `permission_denials` (Claude
+Code's denied tool calls: tool name plus the input cut to 300 characters; `[]` when none, `null` when the output
+could not be parsed), and it is reported per arm.
+
 ## Metrics (per arm, per task)
 
 1. Hidden-test success rate.
