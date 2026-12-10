@@ -177,6 +177,24 @@ Scope: it affects only A2's Layer 1 gate. A0 has no setup and no gate. The grade
 own command (`test_cmd` in each `meta.json`) are unchanged. With the reference patches applied, `vs gate --full` Layer 1
 now passes for T1, T2, T3, T7 and T8.
 
+## Amendment 6 (2026-12-10, before any pilot data; after smoke 4)
+
+Added to the end of `tasks/T1..T8/task.md`, after the delivery sentence of Amendment 1, one identical paragraph:
+
+> Shell commands run in a sandbox that auto-approves only simple commands. Use one simple command per Bash call: no `VAR=value` or `env` prefixes, no `;` or `&&` chains, and no `$VAR` expansion. For anything longer, write a script file and run it with `python3 <file>`. A denied command is not a reason to stop: rewrite it in this form and continue.
+
+Why: in smoke 4 (T1 x A2 x 1) the author's Bash calls were denied under the OS sandbox with `--permission-mode dontAsk`.
+Commands with an `env` or `VAR=` prefix, `;` chains, `$VAR` expansion or an inline heredoc script fall outside the
+sandbox's auto-approval. The two denied calls were an `env PYTHONPATH=. python3 tests/test_cli.py` run and a heredoc
+containing a `V="..."` assignment plus `;`-chained commands. After the second denial the author stopped and did not commit.
+The A2 workflow needs more shell steps than A0 (verification subagent, commit hook), so this friction fell harder on A2 and
+was asymmetric against it.
+
+Scope: the paragraph is byte-identical in both arms and in every task. No permission rule, sandbox setting or allow-list
+was loosened; the same commands are denied as before. Remaining denials are still recorded in `permission_denials` and
+reported per trial. The task text is not part of the materialized task repository, so the task base commits and
+`LAYER1_OVERRIDES` are unchanged. The smoke 4 record is excluded from analysis, and the pilot has not started.
+
 ## Metrics (per arm, per task)
 
 1. Hidden-test success rate.

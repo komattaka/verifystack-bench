@@ -133,6 +133,7 @@ spend_check() {
       --trials results/smoke-1/results.jsonl results/smoke-1/snapshots \
       --trials results/smoke-2/results.jsonl results/smoke-2/snapshots \
       --trials results/smoke-pre4/results.jsonl results/smoke-pre4/snapshots \
+      --trials results/smoke-4/results.jsonl results/smoke-4/snapshots \
       --trials results/smoke/results.jsonl results/smoke/snapshots \
       --trials results/pilot/results.jsonl results/pilot/snapshots \
       --judgements results/pilot/calibration.jsonl results/pilot/judgements.jsonl --cap-usd 50
@@ -175,12 +176,16 @@ bash harness/sandbox_probe.sh        # CLAUDE_CODE_OAUTH_TOKEN は step 0 で ex
 
 1、2、3、4 のどれかが外れたら step 3 に進まない(5 は外れても進んでよい。結果は貼る)。
 
-## 3. スモーク (スモーク 4): 1 タスク x 1 アーム (A2) x 1 試行
+## 3. スモーク (スモーク 5): 1 タスク x 1 アーム (A2) x 1 試行
 
-Amendment 4 より前のスモークの記録が `results/smoke/` にある場合は、先に退避する(上の `spend_check` は `results/smoke-pre4` も数える。無ければ何も起きない)。
+前回(スモーク 4)の記録が `results/smoke/` にある場合は、先に `results/smoke-4` へ退避する(上の `spend_check` は `results/smoke-4` も数える。無ければ何も起きない)。
+退避先が既にある場合は上書きせず、手を止める。空の `results/smoke` は退避しない。
 
 ```bash
-[ -d results/smoke ] && mv results/smoke results/smoke-pre4
+if [ -d results/smoke ] && [ -n "$(ls -A results/smoke)" ]; then
+  [ -e results/smoke-4 ] && { echo "results/smoke-4 exists; stop"; false; }
+  mv results/smoke results/smoke-4
+fi
 mkdir -p results/smoke
 ```
 
@@ -220,7 +225,7 @@ cat results/smoke/snapshots/T1/A2/*/verifier_usage.json
 spend_check
 ```
 
-スモーク 4 で追加して確認すること(A2 のセッション内検証サブエージェント。Amendment 4):
+スモーク 5 で確認すること(A2 のセッション内検証サブエージェント。Amendment 4。Bash の書き方の注記は Amendment 6):
 
 ```bash
 python3 - <<'PY'
