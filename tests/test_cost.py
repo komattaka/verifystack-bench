@@ -278,6 +278,16 @@ class CostCliTest(unittest.TestCase):
         self.assertEqual(summary["total_usd"], 2.75)
         self.assertFalse(summary["total_is_lower_bound"])
 
+    def test_repeated_judgements_flags_accumulate(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            code = cost.main(["--trials", str(self.tmp / "results.jsonl"), str(self.tmp / "snaps"),
+                              "--judgements", str(self.tmp / "j1.jsonl"),
+                              "--judgements", str(self.tmp / "j2.jsonl")])
+        summary = json.loads(out.getvalue().splitlines()[-1])
+        self.assertEqual(code, 0)
+        self.assertEqual((summary["judge_calls"], summary["judge_usd"]), (3, 1.25))
+
     def test_cap_exits_3_at_or_above_and_0_below(self):
         self.assertEqual(self.run_cli("--cap-usd", "2.75")[0], 3)
         self.assertEqual(self.run_cli("--cap-usd", "2.76")[0], 0)

@@ -160,8 +160,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     p = argparse.ArgumentParser(description="Cumulative spend: author + nested verifier + judge")
     p.add_argument("--trials", nargs=2, action="append", default=[], metavar=("RESULTS", "SNAPSHOTS"),
                    help="a run_replay results JSONL and its snapshot root (repeatable: smoke, pilot)")
-    p.add_argument("--judgements", nargs="+", type=Path, default=[],
-                   help="judgement JSONL files: pairwise output and calibration output")
+    p.add_argument("--judgements", nargs="+", type=Path, action="extend", default=[],
+                   help="judgement JSONL files: pairwise output and calibration output (repeatable: every flag accumulates)")
     p.add_argument("--judge-assumed-usd", type=float, default=0.5,
                    help="cost of a judge record that has no cost_usd (default %(default)s)")
     p.add_argument("--cap-usd", type=float, default=None, help="exit 3 when the total reaches this")

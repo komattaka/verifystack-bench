@@ -446,6 +446,8 @@ spend_check() {
 spend_check            # P2 の前の累計。13.29 前後 (P1 の cost.txt と合うこと)
 ```
 
+注: `cost.py` の修正により、`--judgements` を複数回渡しても全部が累計される (以前は最後の 1 つだけが残っていた)。
+
 ## P2-3. スモーク 6: T1 x A2 x 1 試行
 
 P1 のスモーク 5 と同じ形で、合格基準も step 3 のスモーク 5 の確認項目と同じ(`permission_denials` が空、`commit_count` が 1、`attested_by` が `self`、`delivery_check.py` の `flagged: 0`、`void` が false、`usage.total_cost_usd` が数値など)。

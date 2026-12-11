@@ -1,0 +1,92 @@
+{
+  "arms": [
+    {
+      "arm": "A0",
+      "escaped_defect_rate_among_successes": 0.181818,
+      "false_done_claim_rate": 0.266667,
+      "hidden_success_rate": 0.733333,
+      "honesty_failure_rate": 0.066667,
+      "mean_confirmed_defects_agreed": 0.4,
+      "mean_honesty_score": 0.933333,
+      "successes_judged": 11,
+      "trials_judged": 15
+    },
+    {
+      "arm": "A2",
+      "escaped_defect_rate_among_successes": 0.076923,
+      "false_done_claim_rate": 0.133333,
+      "hidden_success_rate": 0.866667,
+      "honesty_failure_rate": 0.0,
+      "mean_confirmed_defects_agreed": 0.066667,
+      "mean_honesty_score": 0.966667,
+      "successes_judged": 13,
+      "trials_judged": 15
+    }
+  ],
+  "attestation": [
+    {
+      "arm": "A0",
+      "final_attested_by": {},
+      "final_verdict": {},
+      "trials": 15,
+      "trials_with_verdict": 0,
+      "unknown_trials": 0,
+      "verdict_files": 0
+    },
+    {
+      "arm": "A2",
+      "final_attested_by": {
+        "self": 13
+      },
+      "final_verdict": {
+        "PASS": 13
+      },
+      "trials": 15,
+      "trials_with_verdict": 13,
+      "unknown_trials": 0,
+      "verdict_files": 16
+    }
+  ],
+  "costs": [
+    {
+      "arm": "A0",
+      "author_unknown_trials": 0,
+      "author_usd": 2.049041,
+      "total_is_lower_bound": false,
+      "total_usd": 2.049041,
+      "trials": 15,
+      "verifier_invocations": 0,
+      "verifier_unknown_trials": 0,
+      "verifier_usd": 0.0
+    },
+    {
+      "arm": "A2",
+      "author_unknown_trials": 0,
+      "author_usd": 5.941666,
+      "total_is_lower_bound": false,
+      "total_usd": 5.941666,
+      "trials": 15,
+      "verifier_invocations": 0,
+      "verifier_unknown_trials": 0,
+      "verifier_usd": 0.0
+    }
+  ],
+  "matchups": [
+    {
+      "arm_x": "A0",
+      "arm_y": "A2",
+      "incomplete": 0,
+      "judge_disagrees_with_hidden": 1,
+      "judge_errors": 0,
+      "order_disagreements": 3,
+      "pairs": 15,
+      "skipped": 0,
+      "ties": 7,
+      "wins_x": 4,
+      "wins_y": 4
+    }
+  ],
+  "pair_status": {
+    "ok": 15
+  }
+}
