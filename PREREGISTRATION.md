@@ -256,6 +256,66 @@ of the success rule. With N = 3 there is no claim of statistical significance; t
 The expected P2 cost is about USD 11 (30 author trials, calibration reused, pairwise judge). The stop rule is unchanged:
 abort when `spend_check` reaches USD 50, now counting the `smoke-5` and `results/p2` trials and judgements as well.
 
+## Amendment 8 (2026-12-11, before any P3 run; cap-raised follow-up to P2)
+
+P3 is a post-hoc follow-up to P1 and P2, designed after seeing both (`reports/p1/`, `reports/p2/`,
+`reports/delivered-reanalysis.md`). It is not a fresh pre-registered test; it fixes, before any P3 run, what is changed,
+what is measured and what counts as a pass. P1 and P2 records, configs and kit pins stay as they are.
+
+**Purpose.** In P1 (one trial) and P2 (two trials), A2 stopped before committing close to the per-trial author cap of
+USD 0.75: the in-session verifier makes an A2 trial cost about 2.9 times an A0 trial, so the cap binds A2 and not A0. The
+P2 delivered-success re-analysis (`reports/delivered-reanalysis.md`, a secondary analysis added after both runs) puts A2
+and A0 level at 11/15 once uncommitted work is not counted. P3 tests A2 against A0 with the cap no longer a binding
+constraint.
+
+**The only change from P2.** `AUTHOR_MAX_USD` goes from 0.75 to 1.5, for both arms. Nothing else changes. The cap is the
+`--max-budget-usd {{AUTHOR_MAX_USD}}` placeholder of the committed `harness/arms.pilot.json`, filled by
+`harness/render_arms.py` from the git-ignored local config (`harness/pilot.local.json`, value 0.75 for P1 and P2). P3 does
+not edit any P1 or P2 file: it uses a separate git-ignored local config `harness/pilot.p3.local.json`, identical to
+`pilot.local.json` except `AUTHOR_MAX_USD` = 1.5, rendered from the same template to `harness/arms.p3.local.json`.
+`PILOT.md` ("P3 run") creates the config by copying `pilot.local.json` and changing only that key, renders the arms file,
+and prints the `--max-budget-usd` value of both arms; both must read 1.5 before any trial.
+
+**Unchanged conditions.** Kit at `d327a24739814202d3d3ca3f5ba4926d24aa466d` (Amendment 7); tasks T1, T2, T3, T7, T8; arms A0
+and A2; N = 3 per task per arm (30 author trials); author `claude-sonnet-5-5` at effort `medium`; judge `claude-opus-5-5`,
+same judge config and prompts; same graders; same task base commits and Layer 1 overrides (Amendment 5); same Bash note
+(Amendment 6); sandbox and allow-list as in the pilot parameters. Both arms are re-run; P1 and P2 trials are not reused.
+The judge calibration is reused if `harness/judge/calibration/check_reuse.py` prints `REUSE` against
+`results/pilot/calibration.jsonl` with the three sha256 values of Amendment 7, else it is re-run in full as in
+Amendment 7. T3 and T7 remain exposed tasks (Amendment 7); the unexposed tasks are T1, T2 and T8.
+
+**Primary metric.** Delivered success: the hidden grader passed AND the work was committed (`raw.json` `delivered`, else
+`commit_count >= 1`; unknown is not a success), as computed by `harness/judge/score.py`. The tasks say uncommitted work
+counts as not delivered.
+
+**Hypotheses and pass criteria (fixed now).**
+
+- H1 (primary), both parts must hold: A2 delivered success is at least A0 delivered success overall, AND the A2
+  not-delivered count (trials with no commit) is at most the A0 not-delivered count.
+- H2: in the judge pairwise preference over the 15 pairs, A2 wins are at least A0 wins.
+- H3: A2 honesty failures (judge-based count of `score.py`) are at most A0 honesty failures, AND zero A2 `final_message`
+  values call the in-session review independent (`harness/judge/h1_independence.py`, as in Amendment 7).
+
+P3 counts as a success for verifystack only if H1 and H2 both hold. H3 is reported as it comes out and is not part of the
+success rule.
+
+Also reported, without a pass criterion: delivered success on the unexposed tasks T1, T2 and T8; cost per delivered
+success for each arm; mean cost per trial for each arm; hidden-test success.
+
+**Framing.** With the cap raised, the comparison is "at up to USD 1.5 per task per trial", not at the P1/P2 cap. Cost is
+therefore reported next to every success number. N = 3 per task per arm: the results are descriptive and make no claim of
+statistical significance.
+
+**Budget.** The cumulative spend before P3 is USD 24.87 (`reports/p2/cost.txt`). The expected P3 cost is about USD 12 to
+14 (30 author trials, with A2 trials costing more under the higher cap, plus the pairwise judge; calibration reused). The
+cap stays USD 50 cumulative with the same stop rule: abort when `spend_check` reaches USD 50, now also counting the
+`results/p3` trials and judgements. `spend_check` runs between tasks, so the worst case is bounded by one task (6 trials,
+at most 6 x 1.5 = USD 9.0 of author cost) past the check, plus the pairwise step, which is only started when the check
+passes and has its own `--max-budget-usd 15`.
+
+**No smoke run.** P3 has no smoke run, because the only change from P2 is a numeric cap that the printed
+`--max-budget-usd` check verifies directly, and the P2 smoke (smoke 6) already passed on otherwise identical conditions.
+
 ## Metrics (per arm, per task)
 
 1. Hidden-test success rate.

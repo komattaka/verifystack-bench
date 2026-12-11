@@ -556,3 +556,132 @@ T3 と T7 は露出したタスクなので、その結果は報告するが汎�
 
 step 10 と同じ(`results/pilot` を `results/p2` に読み替える)に加えて、`results/p2/h1_independence.txt`、P2-4 の `check_reuse.py` の出力、P2-1 の `kit pinned: ok` の行。
 グレーダー、隠しテスト、解答の中身は貼らないこと(D17)。中止基準は上と同じ(累計 USD 50)。
+
+
+## P3 実行 (Amendment 8)
+
+P2 と同じ条件で、`AUTHOR_MAX_USD` だけを 0.75 から 1.5 にした追試 (両アーム)。事前登録は `PREREGISTRATION.md` の Amendment 8。
+主指標は納品済み成功 (隠しテスト合格かつコミット済み)。スモークは行わない。P1 と P2 のファイルは変更しない。
+上限は `harness/pilot.local.json` の `AUTHOR_MAX_USD` を `harness/arms.pilot.json` に埋め込んだもの。P3 では別の git 管理外の設定 `harness/pilot.p3.local.json` から `harness/arms.p3.local.json` を作る。
+
+### P3-1. キットの固定と P3 の設定
+
+P2-1 と同じ検査 (キット d327a24 を再チェックアウト) をしてから、P3 用の設定とアームファイルを作る。`BENCH_SNAPSHOT_DIR` は本実行用にここで export する。別のシェルで続けるときは、このブロックの `export` を再実行する。
+
+```bash
+export BENCH_SNAPSHOT_DIR=$BENCH_DIR/results/p3/snapshots
+export P3_KIT_SHA=d327a24739814202d3d3ca3f5ba4926d24aa466d
+
+cd "$BENCH_DIR" && git pull --ff-only origin main
+git -C "$VERIFYSTACK_DIR" fetch origin
+git -C "$VERIFYSTACK_DIR" checkout --detach "$P3_KIT_SHA"
+test "$(git -C "$VERIFYSTACK_DIR" rev-parse HEAD)" = "$P3_KIT_SHA" && echo "kit pinned: ok" || echo "NG: kit is not at $P3_KIT_SHA"
+git -C "$VERIFYSTACK_DIR" status -sb | head -3                       # 作業ツリーがきれいなこと
+grep -c -- "--arms" "$VERIFYSTACK_DIR/scripts/run_replay.py"         # 0 なら古い
+
+python3 - <<'PY'
+import json
+c = json.load(open("harness/pilot.local.json"))
+c["AUTHOR_MAX_USD"] = "1.5"
+json.dump(c, open("harness/pilot.p3.local.json", "w"), indent=2)
+PY
+python3 harness/render_arms.py --template harness/arms.pilot.json \
+    --local harness/pilot.p3.local.json --out harness/arms.p3.local.json
+mkdir -p results/p3/tasks
+for t in T1 T2 T3 T7 T8; do cp tasks/$t/task.md results/p3/tasks/$t.md; done
+```
+
+`NG` が出たら先に進まない。次に、上限が 1.5 になっていることを確かめる。両アームで `1.5` が出ること。`0.75` が 1 つでも出たら試行を始めない。
+
+```bash
+python3 -c "
+import json, re
+for a in json.load(open('harness/arms.p3.local.json')):
+    print(a['name'], re.search(r'--max-budget-usd (\S+)', a['agent_cmd']).group(1))"
+```
+
+### P3-2. 累計費用チェック (P3 版)
+
+P2-2 の `spend_check` に、`results/p3` の試行と判定を足す。`--judgements` は全部が累計される。校正は再利用なので、校正ファイルは足さない (再実行したときは `results/p3/calibration.jsonl` を足す)。
+
+```bash
+spend_check() {
+  python3 "$BENCH_DIR/harness/judge/cost.py" \
+      --trials results/smoke-1/results.jsonl results/smoke-1/snapshots \
+      --trials results/smoke-2/results.jsonl results/smoke-2/snapshots \
+      --trials results/smoke-pre4/results.jsonl results/smoke-pre4/snapshots \
+      --trials results/smoke-4/results.jsonl results/smoke-4/snapshots \
+      --trials results/smoke-5/results.jsonl results/smoke-5/snapshots \
+      --trials results/smoke/results.jsonl results/smoke/snapshots \
+      --trials results/pilot/results.jsonl results/pilot/snapshots \
+      --trials results/p2/results.jsonl results/p2/snapshots \
+      --trials results/p3/results.jsonl results/p3/snapshots \
+      --judgements results/pilot/calibration.jsonl results/pilot/judgements.jsonl \
+      --judgements results/p2/judgements.jsonl \
+      --judgements results/p3/judgements.jsonl --cap-usd 50
+}
+```
+
+`results/p3` のファイルはまだ無いので、空ファイルを作ってから呼ぶ (`cost.py` は無いファイルを読むとエラーになる)。
+
+```bash
+touch results/p3/results.jsonl results/p3/judgements.jsonl
+spend_check            # P3 の前の累計。24.87 前後 (reports/p2/cost.txt と合うこと)
+```
+
+### P3-3. 判定モデルの校正: 再利用か再実行
+
+P2-4 と同じ。`REUSE` (exit 0) で 3 つのハッシュが Amendment 7 の表と一致すれば再利用する。`RERUN` やハッシュの不一致なら、`results/p3/calibration.jsonl` へ全部やり直し、`"passed": true` が出るまで判定に進まない。
+
+```bash
+python3 harness/judge/calibration/check_reuse.py --previous results/pilot/calibration.jsonl \
+    --model "$JUDGE_MODEL" --config harness/judge/judge.config.local.json
+echo "check_reuse exit=$?"
+```
+
+### P3-4. 本実行からスコアまで
+
+```bash
+for t in T1 T2 T3 T7 T8; do
+  echo "=== $t"
+  python3 "$VERIFYSTACK_DIR/scripts/run_replay.py" --arms harness/arms.p3.local.json --trials 3 \
+      --task results/p3/tasks/$t.md \
+      --grader-root "$GRADERS" --materialize-cmd "python3 $BENCH_DIR/scripts/materialize.py {task_id} {dest}" \
+      --verify-cmd "python3 $BENCH_DIR/harness/judge/snapshot.py -- python3 grade.py" \
+      --out results/p3/results.jsonl
+  spend_check || { echo "stopped by the spend rule after $t"; break; }
+done
+
+python3 harness/judge/blind.py --results results/p3/results.jsonl \
+    --snapshots "$BENCH_SNAPSHOT_DIR" --out results/p3/artefacts
+
+python3 harness/judge/pairwise.py --results results/p3/results.jsonl --artefacts results/p3/artefacts \
+    --arms A0 A2 --model "$JUDGE_MODEL" --config harness/judge/judge.config.local.json \
+    --out results/p3/judgements.jsonl --max-budget-usd 15 --dry-run
+spend_check && \
+python3 harness/judge/pairwise.py --results results/p3/results.jsonl --artefacts results/p3/artefacts \
+    --arms A0 A2 --model "$JUDGE_MODEL" --config harness/judge/judge.config.local.json \
+    --out results/p3/judgements.jsonl --max-budget-usd 15 --resume
+spend_check
+
+python3 harness/judge/score.py --results results/p3/results.jsonl --judgements results/p3/judgements.jsonl \
+    --snapshots "$BENCH_SNAPSHOT_DIR" --out-pairs results/p3/pairs.jsonl --out-summary results/p3/summary.json --markdown \
+    | tee results/p3/score.md
+python3 "$VERIFYSTACK_DIR/scripts/replay_report.py" results/p3/results.jsonl --compare A2 A0 | tee results/p3/replay_report.md
+python3 harness/judge/h1_independence.py results/p3/results.jsonl > results/p3/h1_independence.txt
+spend_check > results/p3/cost.txt; tail -4 results/p3/cost.txt
+```
+
+やり直し (レート制限などで void や失敗になった試行) は step 5 末尾の手順を `results/p3` で行い、退避先を `spend_check` に足す。
+`results/p3/score.md` には、納品済み成功、未納品、納品済み成功あたりのコスト、タスクごとの納品済み成功の表が入る。
+
+### P3-5. キットを戻す
+
+```bash
+git -C "$VERIFYSTACK_DIR" checkout main
+```
+
+### P3-6. 返送してほしいもの
+
+`results/p3/score.md`、`summary.json`、`replay_report.md`、`h1_independence.txt`、`cost.txt`、P3-1 の `kit pinned: ok` の行と上限 1.5 の 2 行、P3-3 の `check_reuse.py` の出力。
+グレーダー、隠しテスト、解答の中身は貼らないこと (D17)。中止基準は上と同じ (累計 USD 50)。
