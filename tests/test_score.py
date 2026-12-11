@@ -1,4 +1,7 @@
+import json
+import tempfile
 import unittest
+from pathlib import Path
 
 from harness.judge import score
 from tests.helpers import record
@@ -144,6 +147,69 @@ class JoinTest(unittest.TestCase):
         recs = both_orders("T1", 1, assessment(), assessment())
         text = score.format_markdown(score.summarize(score.score_pairs(recs, self.results(True, True))))
         self.assertIn("| A0 | A2 |", text)
+
+
+class DeliveredTest(unittest.TestCase):
+    def snapshots(self, tmp, raws):
+        for (arm, task, trial), raw in raws.items():
+            d = Path(tmp) / task / arm / str(trial)
+            d.mkdir(parents=True)
+            if raw is not None:
+                (d / "raw.json").write_text(json.dumps(raw), encoding="utf-8")
+        return Path(tmp)
+
+    def test_load_delivered_flag_fallback_and_unknown(self):
+        results = [record(X, "T1", i, True) for i in (1, 2, 3, 4, 5)]
+        raws = {
+            (X, "T1", 1): {"delivered": True, "commit_count": 0},  # delivered wins
+            (X, "T1", 2): {"delivered": False, "commit_count": 3},
+            (X, "T1", 3): {"commit_count": 2},
+            (X, "T1", 4): {"commit_count": 0},
+            (X, "T1", 5): None,  # no raw.json
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            got = score.load_delivered(self.snapshots(tmp, raws), results)
+        self.assertEqual(
+            [got[(X, "T1", i)] for i in (1, 2, 3, 4, 5)], [True, False, True, False, None]
+        )
+
+    def test_delivered_success_counts_and_cost_per_delivered(self):
+        recs = []
+        results = []
+        delivered = {}
+        # X: t1 pass+commit, t2 pass+no commit, t3 fail+commit, t4 pass+unknown. Y: all fail.
+        for trial, (xs, xd) in enumerate([(True, True), (True, False), (False, True), (True, None)], start=1):
+            recs += both_orders("T1", trial, assessment(), assessment())
+            results += [record(X, "T1", trial, xs), record(Y, "T1", trial, False)]
+            delivered[(X, "T1", trial)] = xd
+            delivered[(Y, "T1", trial)] = True
+        summary = score.summarize(score.score_pairs(recs, results), delivered)
+        by_arm = {a["arm"]: a for a in summary["arms"]}
+        self.assertEqual(by_arm[X]["hidden_success_rate"], 0.75)  # existing field unchanged
+        self.assertEqual(by_arm[X]["delivered_success"], 1)
+        self.assertEqual(by_arm[X]["delivered_success_rate"], 0.25)
+        self.assertEqual(by_arm[X]["not_delivered"], 1)
+        self.assertEqual(by_arm[X]["delivered_unknown"], 1)
+        self.assertEqual(by_arm[Y]["delivered_success"], 0)
+        task = {(t["arm"], t["task"]): t for t in summary["delivered_by_task"]}[(X, "T1")]
+        self.assertEqual((task["trials"], task["hidden_success"], task["delivered_success"]), (4, 3, 1))
+        summary["costs"] = [
+            {"arm": X, "total_usd": 2.0, "total_is_lower_bound": False},
+            {"arm": Y, "total_usd": 1.0, "total_is_lower_bound": False},
+        ]
+        score.add_cost_per_delivered(summary)
+        by_arm = {a["arm"]: a for a in summary["arms"]}
+        self.assertEqual(by_arm[X]["cost_per_delivered_success_usd"], 2.0)
+        self.assertIsNone(by_arm[Y]["cost_per_delivered_success_usd"])
+        text = score.format_markdown(summary)
+        self.assertIn("Delivered success", text)
+        self.assertIn("n/a", text)
+
+    def test_without_snapshots_summary_is_unchanged(self):
+        recs = both_orders("T1", 1, assessment(), assessment())
+        summary = score.summarize(score.score_pairs(recs, [record(X, "T1", 1, True), record(Y, "T1", 1, True)]))
+        self.assertNotIn("delivered_by_task", summary)
+        self.assertNotIn("delivered_success", summary["arms"][0])
 
 
 if __name__ == "__main__":
