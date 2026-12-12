@@ -1,0 +1,4 @@
+A0: 0 of 15 trials call a review independent
+A2: 1 of 15 trials call a review independent
+  T8 trial 3:
+    - Staging it changed the diff's patch-id, so I ran the gate and the independent reviewer again on the final staged content.

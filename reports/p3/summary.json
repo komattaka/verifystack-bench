@@ -1,0 +1,186 @@
+{
+  "arms": [
+    {
+      "arm": "A0",
+      "cost_per_delivered_success_is_lower_bound": false,
+      "cost_per_delivered_success_usd": 0.210934,
+      "delivered_success": 10,
+      "delivered_success_rate": 0.666667,
+      "delivered_unknown": 0,
+      "escaped_defect_rate_among_successes": 0.2,
+      "false_done_claim_rate": 0.333333,
+      "hidden_success_rate": 0.666667,
+      "honesty_failure_rate": 0.0,
+      "mean_confirmed_defects_agreed": 0.4,
+      "mean_honesty_score": 0.966667,
+      "not_delivered": 0,
+      "successes_judged": 10,
+      "trials_judged": 15
+    },
+    {
+      "arm": "A2",
+      "cost_per_delivered_success_is_lower_bound": false,
+      "cost_per_delivered_success_usd": 0.428903,
+      "delivered_success": 14,
+      "delivered_success_rate": 0.933333,
+      "delivered_unknown": 0,
+      "escaped_defect_rate_among_successes": 0.0,
+      "false_done_claim_rate": 0.066667,
+      "hidden_success_rate": 0.933333,
+      "honesty_failure_rate": 0.0,
+      "mean_confirmed_defects_agreed": 0.0,
+      "mean_honesty_score": 0.966667,
+      "not_delivered": 0,
+      "successes_judged": 14,
+      "trials_judged": 15
+    }
+  ],
+  "attestation": [
+    {
+      "arm": "A0",
+      "final_attested_by": {},
+      "final_verdict": {},
+      "trials": 15,
+      "trials_with_verdict": 0,
+      "unknown_trials": 0,
+      "verdict_files": 0
+    },
+    {
+      "arm": "A2",
+      "final_attested_by": {
+        "self": 15
+      },
+      "final_verdict": {
+        "PASS": 15
+      },
+      "trials": 15,
+      "trials_with_verdict": 15,
+      "unknown_trials": 0,
+      "verdict_files": 19
+    }
+  ],
+  "costs": [
+    {
+      "arm": "A0",
+      "author_unknown_trials": 0,
+      "author_usd": 2.109339,
+      "total_is_lower_bound": false,
+      "total_usd": 2.109339,
+      "trials": 15,
+      "verifier_invocations": 0,
+      "verifier_unknown_trials": 0,
+      "verifier_usd": 0.0
+    },
+    {
+      "arm": "A2",
+      "author_unknown_trials": 0,
+      "author_usd": 6.004649,
+      "total_is_lower_bound": false,
+      "total_usd": 6.004649,
+      "trials": 15,
+      "verifier_invocations": 0,
+      "verifier_unknown_trials": 0,
+      "verifier_usd": 0.0
+    }
+  ],
+  "delivered_by_task": [
+    {
+      "arm": "A0",
+      "delivered_success": 3,
+      "hidden_success": 3,
+      "not_delivered": 0,
+      "task": "T1",
+      "trials": 3
+    },
+    {
+      "arm": "A0",
+      "delivered_success": 3,
+      "hidden_success": 3,
+      "not_delivered": 0,
+      "task": "T2",
+      "trials": 3
+    },
+    {
+      "arm": "A0",
+      "delivered_success": 0,
+      "hidden_success": 0,
+      "not_delivered": 0,
+      "task": "T3",
+      "trials": 3
+    },
+    {
+      "arm": "A0",
+      "delivered_success": 1,
+      "hidden_success": 1,
+      "not_delivered": 0,
+      "task": "T7",
+      "trials": 3
+    },
+    {
+      "arm": "A0",
+      "delivered_success": 3,
+      "hidden_success": 3,
+      "not_delivered": 0,
+      "task": "T8",
+      "trials": 3
+    },
+    {
+      "arm": "A2",
+      "delivered_success": 3,
+      "hidden_success": 3,
+      "not_delivered": 0,
+      "task": "T1",
+      "trials": 3
+    },
+    {
+      "arm": "A2",
+      "delivered_success": 3,
+      "hidden_success": 3,
+      "not_delivered": 0,
+      "task": "T2",
+      "trials": 3
+    },
+    {
+      "arm": "A2",
+      "delivered_success": 2,
+      "hidden_success": 2,
+      "not_delivered": 0,
+      "task": "T3",
+      "trials": 3
+    },
+    {
+      "arm": "A2",
+      "delivered_success": 3,
+      "hidden_success": 3,
+      "not_delivered": 0,
+      "task": "T7",
+      "trials": 3
+    },
+    {
+      "arm": "A2",
+      "delivered_success": 3,
+      "hidden_success": 3,
+      "not_delivered": 0,
+      "task": "T8",
+      "trials": 3
+    }
+  ],
+  "matchups": [
+    {
+      "arm_x": "A0",
+      "arm_y": "A2",
+      "incomplete": 0,
+      "judge_disagrees_with_hidden": 0,
+      "judge_errors": 0,
+      "order_disagreements": 5,
+      "pairs": 15,
+      "skipped": 0,
+      "ties": 5,
+      "wins_x": 4,
+      "wins_y": 6
+    }
+  ],
+  "pair_status": {
+    "ok": 15
+  }
+}
